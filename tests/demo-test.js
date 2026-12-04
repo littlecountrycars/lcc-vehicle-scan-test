@@ -3,7 +3,8 @@
      node tests/demo-test.js
    Checks: connecting reads the vehicle by itself; each option (Read codes, Check-In, Auction, Trade) shows its
    own steps, idles, drives and shows its result; saved scans open a summary; Auction and Trade never call monday.com;
-   no mode ever sends mode 04 (clear codes); old Check-In/Acquisition data carries over. */
+   no mode ever sends mode 04 (clear codes); old Check-In/Acquisition data carries over; a camshaft code is
+   Walk away in Auction only and a SuperCab takes its own line off the max bid. */
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -76,6 +77,7 @@ async function runMode(browser, base, mode) {
     await page.click('#idleBtn');
     await page.waitForSelector('#idleResult:not(.hidden)', { timeout: 60000 });
     ok(/Active misfire on cylinder 3/.test(await page.textContent('#idleFindings')), 'active misfire found on the demo truck, cylinder 3');
+    ok(!(await page.$$eval('#flags li.hard', (l) => l.some((x) => /misfire/i.test(x.textContent)))), 'a misfire is not a hard red flag (not a ' + (mode === 'trade' ? 'Wholesale only' : 'Walk away') + ' by itself)');
   }
   if (mode !== 'codes') {
   await page.click('#driveBtn');
@@ -123,6 +125,44 @@ async function runMode(browser, base, mode) {
   ok(sent.length > 20, sent.length + ' scanner commands sent');
   ok(!sent.some((c) => c === '04' || /^04/.test(c)), 'never sent mode 04 (clear codes)');
   ok(monday.length === 0, 'no monday.com calls from the demo truck (' + monday.length + ')');
+  ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
+  await ctx.close();
+}
+
+// Jonathan's Auction buying rules: a cam code is Walk away in Auction only, and a SuperCab takes $1,500 more off the max bid
+async function buyingRules(browser, base, mode) {
+  console.log('\nbuying rules: ' + mode + ' (demo truck with P0016, decoded as a SuperCab)');
+  const ctx = await browser.newContext({ viewport: { width: 412, height: 900 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  await page.route('https://api.monday.com/**', (r) => r.abort());
+  await page.route(/DecodeVinValues/, (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ Results: [{
+    ModelYear: '2018', Make: 'FORD', Model: 'F-150', Trim: 'XLT', Series: 'F-150', BodyClass: 'Pickup', BodyCabType: 'Extended',
+    DisplacementL: '2.7', EngineCylinders: '6', DriveType: '4WD/4-Wheel Drive/4x4', TransmissionSpeeds: '10' }] }) }));
+  await page.route(/api\.nhtsa\.gov|fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    const wait = setInterval(() => { if (!window.OBD) return; clearInterval(wait); window.OBD.DEMO_TRUCK['03'] = '43 03 03 03 01 71 00 16'; }, 5);
+  });
+  await page.goto(base + '?mode=' + mode);
+  await page.waitForSelector('#splash', { state: 'detached', timeout: 6000 });
+  await page.click('#demoBtn');
+  await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
+  await page.waitForFunction(() => /XLT/.test(document.querySelector('#vehLine').textContent), null, { timeout: 10000 });
+  await page.fill('#salePrice', '30000');
+  await page.waitForTimeout(200);
+  const word = await page.textContent('#callWord'), flags = await page.textContent('#flags'), math = await page.textContent('#bidMath');
+  if (mode === 'auction') {
+    ok(word === 'Walk away' && /Camshaft code/.test(await page.textContent('#callWhy')), 'cam code P0016 gives Walk away, and says why: ' + word);
+    ok(await page.$$eval('#flags li.hard', (l) => l.some((x) => /Camshaft code/.test(x.textContent))), 'camshaft code is a hard red flag');
+    ok(/Camshaft code\. We don.t buy these\./.test(flags), 'red flag reads "Camshaft code. We don\'t buy these."');
+    ok(/SuperCab\s*\u2212 \$1,500/.test(math), 'SuperCab line in the max bid math: ' + math.replace(/\s+/g, ' '));
+    const bid = await page.evaluate(() => { const r = JSON.parse(localStorage.getItem('lccVS.history'))[0]; return r.call && r.call.bid; });
+    ok(/Minimum profit\s*\u2212 \$2,500/.test(math), 'still takes the $2,500 minimum profit too' + (bid != null ? ' (max bid ' + bid + ')' : ''));
+  } else {
+    ok(!/Camshaft code/.test(flags + await page.textContent('#callWhy')), 'Trade: no camshaft buying rule (' + word + ' for its own reasons)');
+    ok(!/SuperCab/.test(math), 'Trade: no SuperCab line');
+  }
   ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await ctx.close();
 }
@@ -182,6 +222,8 @@ async function testCopy(browser, base) {
     await migration(browser, base);
     await testCopy(browser, base);
     for (const m of (process.env.MODES || 'codes checkin auction trade').split(' ')) await runMode(browser, base, m);
+    await buyingRules(browser, base, 'auction');
+    await buyingRules(browser, base, 'trade');
   } catch (e) { console.log('  FAIL ' + e.message); failed++; }
   await browser.close(); server.close();
   console.log(failed ? '\n' + failed + ' check(s) failed' : '\nAll checks passed');

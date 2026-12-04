@@ -33,6 +33,13 @@
   feesName: 'Buyer fee + transport',
   minProfit: 2500,               // per Jonathan: $2,500 minimum profit after recon
   fees: 0,
+  // Jonathan's buying rules (Part 4). Auction only; Check-In and Trade don't use these.
+  // Any of these codes (stored, pending or permanent) is a hard red flag: Walk away.
+  // Each pair is a range, first to last code, both included. Add a single code as ['P0xxx', 'P0xxx'].
+  walkAwayCodes: [['P0010', 'P0025'], ['P0340', 'P0349'], ['P0365', 'P0369'], ['P0390', 'P0394']],
+  walkAwayReason: 'Camshaft code. We don\u2019t buy these.',
+  // Taken off the max bid on top of the minimum profit when the VIN decodes as a SuperCab.
+  superCabOff: 1500,
   calls: { good: 'Bid', watch: 'Caution', problem: 'Walk away' },
   scout: true,
 

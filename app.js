@@ -483,7 +483,7 @@
       if (!v || !v.ModelYear) { rec.lookup = 'notfound'; if (rec === current) renderVehicle(); return; }
       const eng = [v.DisplacementL ? (+v.DisplacementL).toFixed(1) + 'L' : '', v.EngineCylinders ? 'V' + v.EngineCylinders : '', /diesel/i.test(v.FuelTypePrimary || '') ? 'diesel' : ''].filter(Boolean).join(' ');
       rec.decoded = { year: v.ModelYear, make: v.Make, model: v.Model, trim: v.Trim || v.Series || '', engine: eng, drive: v.DriveType || '',
-        gears: +v.TransmissionSpeeds || null, trans: v.TransmissionStyle || '', body: v.BodyClass || '',
+        gears: +v.TransmissionSpeeds || null, trans: v.TransmissionStyle || '', body: v.BodyClass || '', cab: v.BodyCabType || '', series: v.Series || '',
         label: [v.ModelYear, titleCase(v.Make), v.Model, v.Trim].filter(Boolean).join(' ') + (eng ? ' \u00b7 ' + eng : '') };
       if (rec === current) { renderVehicle(); if (picked()) { renderScan(); renderEstimate(); suggestName(); if (isBid()) { renderBid(); renderCall(); } } renderScreen(); }
       updateHist(rec);
@@ -690,6 +690,17 @@
 
   /* ---------- red flags, the call, max bid / trade offer (Auction and Trade) ---------- */
   function modeOf(rec) { return MODES[rec && rec.mode] || M; }
+  // Codes the mode says never to buy (Auction: walkAwayCodes in modes/auction.js)
+  function walkAwayCodes(m, codes) {
+    const R = m.walkAwayCodes || [], n = (c) => /^P[0-9A-F]{4}$/.test(c) ? parseInt(c.slice(1), 16) : -1;
+    return codes.filter((c) => R.some(([a, b]) => n(c) >= n(a) && n(c) <= n(b || a)));
+  }
+  // SuperCab from the NHTSA VIN lookup: "Super Cab" anywhere, or a Ford with an Extended cab (Ford's name for it)
+  function isSuperCab(rec) {
+    const d = rec && rec.decoded; if (!d) return false;
+    if (/super\s*cab/i.test([d.cab, d.series, d.trim, d.model, d.body].join(' '))) return true;
+    return /ford/i.test(d.make || '') && /^extended/i.test(d.cab || '');
+  }
   function redFlags(rec) {
     const F = []; const add = (sev, title, detail) => F.push({ sev, title, detail: detail || '' });
     const s = rec.scan || {}, st = s.status;
@@ -703,6 +714,8 @@
     if (rec.vin && s.vinValid === false) add('soft', 'VIN doesn\u2019t check out', 'Compare the computer VIN to the dash plate and door jamb.');
     if (st && st.mil) add('soft', 'Check engine light is on', '');
     const codes = [...new Set([...(s.stored || []), ...(s.pending || []), ...(s.permanent || [])])];
+    const never = walkAwayCodes(modeOf(rec), codes);
+    if (never.length) add('hard', modeOf(rec).walkAwayReason || 'Code we don\u2019t buy', never.map((c) => c + ' ' + OBD.describeCode(c)).join('; '));
     const trans = codes.filter((c) => /^P0(7|8)/.test(c));
     if (trans.length) add('hard', 'Transmission code' + (trans.length > 1 ? 's' : ''), trans.join(', '));
     const mods = (s.modules && s.modules.modules) || [];
@@ -712,7 +725,7 @@
       else if (/Transmission/.test(m.name) && m.codes.some((c) => c.active)) add('hard', 'Transmission module fault', m.codes.map((c) => c.code).join(', '));
       else if (/ABS|steering|4x4/i.test(m.name) && m.codes.some((c) => c.active)) add('soft', m.name + ' fault', m.codes.map((c) => c.code).join(', '));
     });
-    const big = codes.filter((c) => OBD.fixFor(c).tier === '$$$' && !/^P0(7|8)/.test(c));
+    const big = codes.filter((c) => OBD.fixFor(c).tier === '$$$' && !/^P0(7|8)/.test(c) && !never.includes(c));
     if (big.length) add('soft', 'Big-ticket code' + (big.length > 1 ? 's' : ''), big.map((c) => c + ' ' + OBD.describeCode(c)).join('; '));
     const ia = rec.idleAssessment;
     if (ia) ia.findings.forEach((f) => { if (f.level === 'problem' && /Misfire|Rough|lean|rich/i.test(f.title)) add('soft', f.title, ''); });
@@ -725,11 +738,12 @@
   function maxBid(rec) {
     const sale = +rec.salePrice || 0;
     if (!sale) return null;
-    const p = per(modeOf(rec).id);
+    const m = modeOf(rec), p = per(m.id);
     const recon = estTotal(rec), profit = p.minProfit, fees = p.fees;
-    const bid = sale - recon - profit - fees;
+    const superCab = m.superCabOff && isSuperCab(rec) ? +m.superCabOff : 0;
+    const bid = sale - recon - profit - superCab - fees;
     const payoff = +rec.payoff || 0;
-    return { sale, recon, profit, fees, bid, payoff, equity: payoff ? bid - payoff : null };
+    return { sale, recon, profit, superCab, fees, bid, payoff, equity: payoff ? bid - payoff : null };
   }
   function theCall(rec) {
     const m = modeOf(rec), words = m.calls || { good: 'Bid', watch: 'Caution', problem: 'Walk away' };
@@ -769,6 +783,7 @@
     row(M.priceLabel, money(mb.sale));
     row(M.estimateName + ' (this vehicle)', '\u2212 ' + money(mb.recon));
     row(M.id === 'trade' ? 'Gross wanted' : 'Minimum profit', '\u2212 ' + money(mb.profit));
+    if (mb.superCab) row('SuperCab', '\u2212 ' + money(mb.superCab));
     if (mb.fees) row(M.feesName, '\u2212 ' + money(mb.fees));
     row(M.resultName, mb.bid > 0 ? money(mb.bid) : 'None', 'tot');
     if (mb.equity != null) { row('Payoff', '\u2212 ' + money(mb.payoff)); row(mb.equity >= 0 ? 'Customer equity' : 'Upside down', money(Math.abs(mb.equity)), 'tot'); }
@@ -872,7 +887,7 @@
       const call = theCall(rec);
       L.push('<b>' + esc(call.word.toUpperCase()) + '</b>' + (call.mb ? ' \u00b7 ' + m.resultName + ' ' + esc(call.mb.bid > 0 ? money(call.mb.bid) : 'none') : '') + (rec.stock ? ' \u00b7 ' + esc(m.stockLabel) + ' ' + esc(rec.stock) : ''));
       if (call.flags.length) L.push('<b>Red flags:</b><ul>' + call.flags.map((f) => '<li>' + esc(f.title) + (f.detail ? ' \u2014 ' + esc(f.detail) : '') + '</li>').join('') + '</ul>');
-      if (call.mb) L.push(m.resultName + ' math: sale ' + money(call.mb.sale) + ' \u2212 recon ' + money(call.mb.recon) + ' \u2212 ' + (m.id === 'trade' ? 'gross ' : 'profit ') + money(call.mb.profit) + (call.mb.fees ? ' \u2212 ' + esc(m.feesName.toLowerCase()) + ' ' + money(call.mb.fees) : '') + ' = ' + (call.mb.bid > 0 ? money(call.mb.bid) : 'none') +
+      if (call.mb) L.push(m.resultName + ' math: sale ' + money(call.mb.sale) + ' \u2212 recon ' + money(call.mb.recon) + ' \u2212 ' + (m.id === 'trade' ? 'gross ' : 'profit ') + money(call.mb.profit) + (call.mb.superCab ? ' \u2212 SuperCab ' + money(call.mb.superCab) : '') + (call.mb.fees ? ' \u2212 ' + esc(m.feesName.toLowerCase()) + ' ' + money(call.mb.fees) : '') + ' = ' + (call.mb.bid > 0 ? money(call.mb.bid) : 'none') +
         (call.mb.equity != null ? '. Payoff ' + money(call.mb.payoff) + ', ' + (call.mb.equity >= 0 ? 'equity ' + money(call.mb.equity) : 'upside down ' + money(-call.mb.equity)) : ''));
     }
     L.push('<b>' + (cust ? 'Vehicle health check' : m.id === 'checkin' ? 'OBD2 check-in scan' : m.basic ? 'Code read' : 'Scan health') + ': ' + esc(LEVEL_WORD[a.overall]) + '</b>');
