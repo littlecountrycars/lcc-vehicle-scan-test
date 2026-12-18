@@ -1,5 +1,5 @@
-/* Auction checks, plain node (no browser): the 6- or 10-speed rule, gears from a lane drive, and the misfire
-   cause. Run: node tests/auction-checks-test.js (demo-test.js runs it too). */
+/* Deep checks (Auction and Check-In), plain node (no browser): the 6- or 10-speed rule, gears from a lane drive, and the misfire
+   cause. Run: node tests/deep-checks-test.js (demo-test.js runs it too). */
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -7,7 +7,7 @@ const vm = require('vm');
 const ROOT = path.resolve(__dirname, '..');
 const sandbox = { window: {}, console };
 vm.createContext(sandbox);
-for (const f of ['modes/auction.js', 'modes/auction-checks.js']) vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), sandbox, { filename: f });
+for (const f of ['modes/checkin.js', 'modes/auction.js', 'modes/deep-checks.js']) vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), sandbox, { filename: f });
 const A = sandbox.window.LCC_MODES.auction;
 const T = A.checks._test;
 let failed = 0;
@@ -61,6 +61,9 @@ r = cause(scene('5.0', zero, cyls(8, (c) => (c === 2 ? 40 : 0)), null));
 ok(r.level === 'problem' && r.flag && r.flag.sev === 'soft' && /lane drive/.test(r.title), 'heavy at idle on a 5.0 before the drive: finish the lane drive (' + r.title + ')');
 r = cause(scene('5.0', zero, cyls(8, (c) => (c === 3 ? 12 : 0)), cyls(8, (c) => (c === 3 ? 12 + 1500 : 0))));
 ok(/Coil or plug on cylinder 3/.test(r.title) && !r.flag, 'some at idle, far worse under load: still coil or plug, not a dead cylinder (' + r.title + ')');
+r = cause(Object.assign(scene('5.0', zero, cyls(8, (c) => (c === 4 ? 25 : 0)), cyls(8, (c) => (c === 4 ? 25 + 800 : 0))), { mode: 'checkin' }));
+ok(r.level === 'problem' && r.flag && r.flag.sev === 'soft' && !/don.t buy/.test(r.detail) && /compression/i.test(r.detail), 'Check-In, same 5.0 dead cylinder: compression test, not Walk away');
+ok(A.checks === sandbox.window.LCC_MODES.checkin.checks && !sandbox.window.LCC_MODES.trade, 'Check-In uses the same checks as Auction');
 r = cause(scene('5.0', zero, zero, zero));
 ok(r.level === 'good', 'no misfires: good');
 

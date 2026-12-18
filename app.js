@@ -429,7 +429,7 @@
       const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; x.append(dt, dd); dl.appendChild(x); };
     const ck = M.checks && picked() ? M.checks.evaluate(current) : null, tr = ck && ck.trans;
     if (d) { add('Engine', d.engine); add('Drive', d.drive);
-      if (tr) { if (tr.gears) add('Transmission', tr.gears + '-speed' + (tr.show ? '' : ' automatic')); else if (tr.show) add('Transmission', '6- or 10-speed? Lane drive tells'); }
+      if (tr) { if (tr.gears) add('Transmission', tr.gears + '-speed' + (tr.show ? '' : ' automatic')); else if (tr.show) add('Transmission', '6- or 10-speed? ' + M.driveName + ' tells'); }
       else if (d.gears) add('Transmission', d.gears + '-speed' + (d.trans ? ' ' + d.trans.toLowerCase() : ''));
       if (d.body) add('Body', d.body); }
     add('VIN', current.vin || 'Not readable', true);
@@ -530,11 +530,12 @@
     else if (current.crankAssessment || running) stage('Engine running: run the idle check', 'act', 'In park, foot off the gas, A/C off.');
     else stage('Key on, engine off', 'act', 'Tap Start cranking test, then start the truck.');
   }
-  // Auction checks card (modes with checks): items, some asking a question
+  // Checks card (modes with deepChecks): items, some asking a question
   function renderChecks() {
-    const box = $('checksBox'); if (!box) return;
+    const box = $('checksCard'); if (!box) return;
     const on = !!(M.checks && current && picked());
     show(box, on); if (!on) return;
+    $('checksTitle').textContent = M.checksName || 'Checks';
     const ev = M.checks.evaluate(current), ul = $('checksList'); ul.textContent = '';
     for (const it of ev.items) {
       const li = document.createElement('li'); li.className = it.level + (it.big ? ' big' : '');
@@ -955,7 +956,7 @@
       if (call.mb) L.push(m.resultName + ' math: sale ' + money(call.mb.sale) + ' \u2212 recon ' + money(call.mb.recon) + ' \u2212 ' + (m.id === 'trade' ? 'gross ' : 'profit ') + money(call.mb.profit) + (call.mb.superCab ? ' \u2212 SuperCab ' + money(call.mb.superCab) : '') + (call.mb.fees ? ' \u2212 ' + esc(m.feesName.toLowerCase()) + ' ' + money(call.mb.fees) : '') + ' = ' + (call.mb.bid > 0 ? money(call.mb.bid) : 'none') +
         (call.mb.equity != null ? '. Payoff ' + money(call.mb.payoff) + ', ' + (call.mb.equity >= 0 ? 'equity ' + money(call.mb.equity) : 'upside down ' + money(-call.mb.equity)) : ''));
     }
-    if (m.checks && !cust) { const ev = m.checks.evaluate(rec); if (ev.items.length) L.push('<b>Auction checks:</b><ul>' + ev.items.map((it) => '<li>' + esc(it.title) + (it.detail ? ' \u2014 ' + esc(it.detail) : '') + '</li>').join('') + '</ul>'); }
+    if (m.checks && !cust) { const ev = m.checks.evaluate(rec); if (ev.items.length) L.push('<b>' + esc(m.checksName || 'Checks') + ':</b><ul>' + ev.items.map((it) => '<li>' + esc(it.title) + (it.detail ? ' \u2014 ' + esc(it.detail) : '') + '</li>').join('') + '</ul>'); }
     L.push('<b>' + (cust ? 'Vehicle health check' : m.id === 'checkin' ? 'OBD2 check-in scan' : m.basic ? 'Code read' : 'Scan health') + ': ' + esc(LEVEL_WORD[a.overall]) + '</b>');
     L.push(esc(new Date(rec.at).toLocaleString()) + (rec.tech ? ' \u00b7 ' + esc(rec.tech) : ''));
     const info = [];
