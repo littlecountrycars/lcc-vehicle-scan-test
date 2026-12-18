@@ -256,7 +256,7 @@
       show($('driveBtn')); show($('crankLive'), false); show($('crankFindings'), false);
     }
     applyMode();
-    renderScan(); prepIdle(); renderEstimate();
+    renderScan(); prepIdle(); renderEstimate(); renderFacts(); renderChecks(); stageNow();
     if (isBid()) { renderBid(); renderCall(); }
     if (isMonday()) lookupMatch();
     saveHist();
@@ -420,20 +420,30 @@
       setTimeout(() => show($('scanProgress'), false), 800);
     }
   }
+  // The facts grid in the vehicle card (also refreshed after a check, without touching the typed fields)
+  function renderFacts() {
+    if (!current) return;
+    const d = current.decoded;
+    const dl = $('vehFacts'); dl.textContent = '';
+    const add = (k, v, wide) => { if (v == null || v === '') return; const x = document.createElement('div'); if (wide) x.className = 'wide';
+      const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; x.append(dt, dd); dl.appendChild(x); };
+    const ck = M.checks && picked() ? M.checks.evaluate(current) : null, tr = ck && ck.trans;
+    if (d) { add('Engine', d.engine); add('Drive', d.drive);
+      if (tr) { if (tr.gears) add('Transmission', tr.gears + '-speed' + (tr.show ? '' : ' automatic')); else if (tr.show) add('Transmission', '6- or 10-speed? Lane drive tells'); }
+      else if (d.gears) add('Transmission', d.gears + '-speed' + (d.trans ? ' ' + d.trans.toLowerCase() : ''));
+      if (d.body) add('Body', d.body); }
+    add('VIN', current.vin || 'Not readable', true);
+    add('Computer odometer', current.scan.odometerMi ? fmtMi(current.scan.odometerMi) : null);
+    const codes = (current.scan.stored || []).length + (current.scan.pending || []).length;
+    add('Codes', codes ? codes + ' found' : 'None stored');
+  }
   function renderVehicle() {
     if (!current) return;
     const d = current.decoded;
     $('vehName').textContent = d ? [d.year, titleCase(d.make), d.model, d.trim].filter(Boolean).join(' ')
       : !current.vin ? 'Vehicle' : current.lookup === 'notfound' ? 'VIN not found in the NHTSA lookup'
         : current.lookup === 'waiting' || !navigator.onLine ? 'VIN lookup waiting for signal' : 'Looking up the VIN\u2026';
-    const dl = $('vehFacts'); dl.textContent = '';
-    const add = (k, v, wide) => { if (v == null || v === '') return; const x = document.createElement('div'); if (wide) x.className = 'wide';
-      const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; x.append(dt, dd); dl.appendChild(x); };
-    if (d) { add('Engine', d.engine); add('Drive', d.drive); if (d.gears) add('Transmission', d.gears + '-speed' + (d.trans ? ' ' + d.trans.toLowerCase() : '')); if (d.body) add('Body', d.body); }
-    add('VIN', current.vin || 'Not readable', true);
-    add('Computer odometer', current.scan.odometerMi ? fmtMi(current.scan.odometerMi) : null);
-    const codes = (current.scan.stored || []).length + (current.scan.pending || []).length;
-    add('Codes', codes ? codes + ' found' : 'None stored');
+    renderFacts();
     $('miles').value = current.miles || '';
     $('stock').value = current.stock || '';
     $('color').value = current.color || '';
@@ -484,8 +494,9 @@
       const eng = [v.DisplacementL ? (+v.DisplacementL).toFixed(1) + 'L' : '', v.EngineCylinders ? 'V' + v.EngineCylinders : '', /diesel/i.test(v.FuelTypePrimary || '') ? 'diesel' : ''].filter(Boolean).join(' ');
       rec.decoded = { year: v.ModelYear, make: v.Make, model: v.Model, trim: v.Trim || v.Series || '', engine: eng, drive: v.DriveType || '',
         gears: +v.TransmissionSpeeds || null, trans: v.TransmissionStyle || '', body: v.BodyClass || '', cab: v.BodyCabType || '', series: v.Series || '',
+        cyl: +v.EngineCylinders || null, turbo: v.Turbo || '',
         label: [v.ModelYear, titleCase(v.Make), v.Model, v.Trim].filter(Boolean).join(' ') + (eng ? ' \u00b7 ' + eng : '') };
-      if (rec === current) { renderVehicle(); if (picked()) { renderScan(); renderEstimate(); suggestName(); if (isBid()) { renderBid(); renderCall(); } } renderScreen(); }
+      if (rec === current) { renderVehicle(); if (picked()) { renderScan(); renderEstimate(); suggestName(); renderChecks(); if (isBid()) { renderBid(); renderCall(); } } renderScreen(); }
       updateHist(rec);
       try {
         const rr = await fetch('https://api.nhtsa.gov/recalls/recallsByVehicle?make=' + encodeURIComponent(v.Make) + '&model=' + encodeURIComponent(v.Model) + '&modelYear=' + v.ModelYear);
@@ -499,8 +510,53 @@
     }
   }
 
+  /* ---------- step status bar (modes with stages: true) ----------
+     One big line at the bottom of the screen that says what to do right now: key on, start it, idling,
+     ready for the drive, driving, park it. tone: wait (black), act (orange), ready (green). */
+  function stage(text, tone, sub) {
+    const el = $('stageBar'); if (!el) return;
+    if (!M.stages || !picked() || !text) { show(el, false); document.body.classList.remove('has-stage'); return; }
+    el.className = 'stage ' + (tone || 'wait');
+    $('stageText').textContent = text; $('stageSub').textContent = sub || ''; show($('stageSub'), !!sub);
+    show(el); document.body.classList.add('has-stage');
+  }
+  // What the bar says when nothing is running, from what's been done so far
+  function stageNow() {
+    if (!current || !M.stages || !picked()) { stage(null); return; }
+    if (busy) return;
+    const running = current.scan && current.scan.engineRunning;
+    if (current.driveAssessment) { const c = isBid() ? theCall(current) : null; stage(c ? 'Done: ' + c.word : 'Done', c && c.level === 'good' ? 'ready' : 'wait', c ? c.why : ''); }
+    else if (current.idleAssessment) stage('Ready for ' + M.driveName.toLowerCase(), 'ready', 'Tap Start ' + M.driveName.toLowerCase() + ' before you roll.');
+    else if (current.crankAssessment || running) stage('Engine running: run the idle check', 'act', 'In park, foot off the gas, A/C off.');
+    else stage('Key on, engine off', 'act', 'Tap Start cranking test, then start the truck.');
+  }
+  // Auction checks card (modes with checks): items, some asking a question
+  function renderChecks() {
+    const box = $('checksBox'); if (!box) return;
+    const on = !!(M.checks && current && picked());
+    show(box, on); if (!on) return;
+    const ev = M.checks.evaluate(current), ul = $('checksList'); ul.textContent = '';
+    for (const it of ev.items) {
+      const li = document.createElement('li'); li.className = it.level + (it.big ? ' big' : '');
+      const d = document.createElement('div');
+      const b = document.createElement('b'); b.textContent = it.title; d.appendChild(b);
+      if (it.detail) { const sp = document.createElement('span'); sp.textContent = it.detail; d.appendChild(sp); }
+      if (it.ask) {
+        const row = document.createElement('div'); row.className = 'row'; row.style.marginTop = '8px';
+        const cur = (current.answers || {})[it.id];
+        for (const [val, label] of it.ask.options) {
+          const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'btn' + (cur === val && val !== '' ? ' dark' : ''); btn.style.flex = '1'; btn.textContent = label;
+          btn.onclick = () => { M.checks.answer(current, it.id, val || null); renderChecks(); after(); };
+          row.appendChild(btn);
+        }
+        d.appendChild(row);
+      }
+      li.appendChild(d); ul.appendChild(li);
+    }
+  }
+
   /* ---------- battery, idle ---------- */
-  function after() { renderEstimate(); if (isBid()) { renderBid(); renderCall(); } saveHist(); }
+  function after() { renderEstimate(); if (isBid()) { renderBid(); renderCall(); } renderChecks(); if (M.checks && current) renderFacts(); saveHist(); stageNow(); }
   async function runCrank() {
     if (!elm || busy || !current) return;
     busy = true; setPill(); $('crankBtn').disabled = true;
@@ -510,6 +566,7 @@
       const r = await OBD.crankTest(elm, { seconds: 12, onSample: (v, frac) => {
         $('voltNow').textContent = v.toFixed(1); $('crankBar').style.width = Math.min(100, frac * 100) + '%';
         $('crankCue').textContent = frac < 0.45 ? 'Start the truck now' : 'Keep it running';
+        stage(frac < 0.45 ? 'Start the truck now' : 'Keep it running\u2026', frac < 0.45 ? 'act' : 'wait', v.toFixed(1) + ' volts');
       } });
       const a = OBD.assessCrank(r);
       current.crank = r; current.crankAssessment = a;
@@ -518,7 +575,7 @@
       prepIdle(); after();
     } finally {
       if (current.demo) OBD.DEMO_TRUCK.crankAt = 0;
-      busy = false; setPill(); $('crankBtn').disabled = false; $('crankCue').textContent = '';
+      busy = false; setPill(); $('crankBtn').disabled = false; $('crankCue').textContent = ''; stageNow();
     }
   }
   const idleSecs = () => M.quick ? 15 : 30;   // Auction and Trade: a quick 15-second idle
@@ -541,10 +598,13 @@
     if (current.demo) OBD.DEMO_TRUCK.demoRunning = true;
     const pts = [];
     try {
+      if (M.checks && M.checks.beforeIdle) { stage('Idling: don\u2019t touch the gas', 'wait', 'Reading each cylinder\u2019s misfire counter\u2026'); await M.checks.beforeIdle(current, { elm, OBD }); }
       const r = await OBD.idleCheck(elm, {
         seconds, supported: current.scan.supported,
-        onSample: (rpm, frac) => { pts.push(rpm); $('rpmNow').textContent = Math.round(rpm); $('idleBar').style.width = Math.min(100, frac * 100) + '%'; drawSpark(pts); }
+        onSample: (rpm, frac) => { pts.push(rpm); $('rpmNow').textContent = Math.round(rpm); $('idleBar').style.width = Math.min(100, frac * 100) + '%'; drawSpark(pts);
+          stage('Idling: don\u2019t touch the gas', 'wait', Math.max(0, Math.ceil(seconds * (1 - frac))) + ' s left \u00b7 ' + Math.round(rpm) + ' RPM'); }
       });
+      if (M.checks && M.checks.afterIdle) M.checks.afterIdle(current, r);
       $('idleBar').style.width = '100%';
       const a = OBD.assessIdle(r, { codes: [...(current.scan.stored || []), ...(current.scan.pending || [])] });
       current.idle = r; current.idleAssessment = a;
@@ -556,7 +616,7 @@
       err($('scanErr'), 'Idle check stopped: ' + ((e && e.message) || 'unknown error'));
     } finally {
       if (wake) try { wake.release(); } catch (e) {}
-      busy = false; setPill(); $('idleBtn').disabled = false;
+      busy = false; setPill(); $('idleBtn').disabled = false; stageNow();
     }
   }
   function drawSpark(pts) {
@@ -582,8 +642,8 @@
     if (!current || !lastDrive || lastDrive.id !== current.id) return;
     const { r, aft } = lastDrive;
     const a = OBD.assessDrive(r, { stored: current.scan.stored, pending: current.scan.pending }, aft,
-      { lane: !!M.lane, gears: current.decoded && current.decoded.gears, felt: current.driveFelt });
-    current.drive = { start: r.start, end: r.end, stats: a.stats, lane: !!M.lane, felt: current.driveFelt || null }; current.driveAssessment = a;
+      { lane: !!M.lane, gears: M.checks ? M.checks.gears(current) : current.decoded && current.decoded.gears, felt: current.driveFelt });
+    current.drive = { start: r.start, end: r.end, stats: a.stats, lane: !!M.lane, felt: current.driveFelt || null, rate: r.rate }; current.driveAssessment = a;
     renderVerdict($('driveVerdict'), a.overall, a.stats ? a.stats.minutes + ' min, ' + a.stats.miles + ' mi, top ' + a.stats.maxMph + ' mph' : '');
     renderFindings($('driveFindings'), a.findings); show($('driveResult'));
     const flare = a.findings.some((f) => f.flare);
@@ -600,7 +660,8 @@
     driveAbort = new AbortController();
     const t0 = Date.now(); let miles = 0, last = null;
     try {
-      const r = await OBD.driveLog(elm, { signal: driveAbort.signal, supported: current.scan.supported, onSample: (smp) => {
+      stage('Driving: hands off the phone', 'wait', 'Firmly from a stop to 35\u201345 mph, then stop. Tap End when stopped.');
+      const r = await OBD.driveLog(elm, { signal: driveAbort.signal, supported: current.scan.supported, extras: M.checks && M.checks.driveExtras ? M.checks.driveExtras(current, OBD) : [], onSample: (smp) => {
         if (smp.mph != null) $('mphNow').textContent = Math.round(smp.mph);
         if (smp.rpm != null) $('driveRpm').textContent = Math.round(smp.rpm);
         if (last && smp.mph != null && last.mph != null) miles += ((smp.mph + last.mph) / 2) * ((smp.t - last.t) / 3600000);
@@ -609,7 +670,9 @@
       } });
       if (current.demo) OBD.DEMO_TRUCK.driveAt = 0;
       $('driveSoFar').textContent = 'Checking for new codes\u2026';
+      stage('Park it: checking for new codes', 'wait', 'Leave it running for a few seconds.');
       const aft = await OBD.afterDrive(elm);
+      if (M.checks && M.checks.afterDrive) await M.checks.afterDrive(current, r, { elm, OBD });
       current.driveFelt = null;
       lastDrive = { id: current.id, r, aft };
       assessDriveNow();
@@ -617,7 +680,7 @@
       err($('scanErr'), M.driveName + ' stopped: ' + ((e && e.message) || 'unknown error'));
     } finally {
       if (wake) try { wake.release(); } catch (e) {}
-      busy = false; setPill(); show($('driveLive'), false); show($('driveBtn')); $('driveBtn').textContent = 'Record another ' + M.driveName.toLowerCase();
+      busy = false; setPill(); show($('driveLive'), false); show($('driveBtn')); $('driveBtn').textContent = 'Record another ' + M.driveName.toLowerCase(); stageNow();
     }
   }
 
@@ -732,6 +795,8 @@
     const da = rec.driveAssessment;
     if (da) da.findings.forEach((f) => { if (f.level === 'problem') add(f.flare || /wavering/i.test(f.title) ? 'hard' : 'soft', f.title, ''); });
     if (rec.crankAssessment) rec.crankAssessment.findings.forEach((f) => { if (f.level === 'problem') add('soft', f.title, ''); });
+    const mc = modeOf(rec).checks;
+    if (mc) mc.evaluate(rec).flags.forEach((f) => add(f.sev, f.title, f.detail));
     F.sort((a, b) => (a.sev === 'hard' ? 0 : 1) - (b.sev === 'hard' ? 0 : 1));
     return F;
   }
@@ -833,7 +898,7 @@
     $('miles').value = ''; $('stock').value = ''; $('color').value = ''; $('notes').value = ''; $('salePrice').value = ''; $('payoff').value = ''; $('sendMsg').classList.add('hidden'); awaitingScout = false;
     err($('scanErr'), '');
     if (transport && transport.name === 'Demo') { OBD.DEMO_TRUCK.demoRunning = false; OBD.DEMO_TRUCK.driveAt = 0; }
-    applyMode();
+    applyMode(); renderChecks(); stage(null);
   }
   function nextVehicle() {
     if (busy) return;
@@ -848,7 +913,7 @@
     if (busy) return;
     keepFields();
     current = rec; M = modeOf(rec); match = null; pickOpen = false; lastDrive = null;
-    applyMode(); renderVehicle(); renderScan(); prepIdle(); renderEstimate();
+    applyMode(); renderVehicle(); renderScan(); prepIdle(); renderEstimate(); renderChecks(); stageNow();
     $('notes').value = rec.notes || ''; $('salePrice').value = rec.salePrice || ''; $('payoff').value = rec.payoff || '';
     if (isBid()) { renderBid(); renderCall(); }
     if (isMonday() && !rec.sent) lookupMatch();
@@ -890,6 +955,7 @@
       if (call.mb) L.push(m.resultName + ' math: sale ' + money(call.mb.sale) + ' \u2212 recon ' + money(call.mb.recon) + ' \u2212 ' + (m.id === 'trade' ? 'gross ' : 'profit ') + money(call.mb.profit) + (call.mb.superCab ? ' \u2212 SuperCab ' + money(call.mb.superCab) : '') + (call.mb.fees ? ' \u2212 ' + esc(m.feesName.toLowerCase()) + ' ' + money(call.mb.fees) : '') + ' = ' + (call.mb.bid > 0 ? money(call.mb.bid) : 'none') +
         (call.mb.equity != null ? '. Payoff ' + money(call.mb.payoff) + ', ' + (call.mb.equity >= 0 ? 'equity ' + money(call.mb.equity) : 'upside down ' + money(-call.mb.equity)) : ''));
     }
+    if (m.checks && !cust) { const ev = m.checks.evaluate(rec); if (ev.items.length) L.push('<b>Auction checks:</b><ul>' + ev.items.map((it) => '<li>' + esc(it.title) + (it.detail ? ' \u2014 ' + esc(it.detail) : '') + '</li>').join('') + '</ul>'); }
     L.push('<b>' + (cust ? 'Vehicle health check' : m.id === 'checkin' ? 'OBD2 check-in scan' : m.basic ? 'Code read' : 'Scan health') + ': ' + esc(LEVEL_WORD[a.overall]) + '</b>');
     L.push(esc(new Date(rec.at).toLocaleString()) + (rec.tech ? ' \u00b7 ' + esc(rec.tech) : ''));
     const info = [];

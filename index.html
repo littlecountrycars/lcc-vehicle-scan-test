@@ -96,6 +96,14 @@ dl.readings .wide { grid-column: 1 / -1; }
 .live { display: flex; align-items: baseline; gap: 8px; }
 .live .kpi { font-size: 44px; }
 canvas.spark { width: 100%; height: 90px; display: block; background: var(--surface); border-radius: 10px; margin-top: 8px; }
+.stage { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; pointer-events: none; padding: 14px 16px calc(14px + env(safe-area-inset-bottom)); display: grid; gap: 2px; text-align: center; box-shadow: 0 -4px 16px rgba(0,0,0,.25); }
+.stage b { font-family: var(--font-head); font-weight: 400; font-size: 30px; line-height: 1.1; text-transform: uppercase; letter-spacing: .01em; }
+.stage span { font-size: 15px; }
+.stage.wait { background: #000; color: var(--lcc-orange); } .stage.wait span { color: #fff; }
+.stage.act { background: var(--lcc-orange); color: #000; }
+.stage.ready { background: var(--good); color: #fff; }
+body.has-stage { padding-bottom: calc(120px + env(safe-area-inset-bottom)); }
+ul.findings li.big b { font-family: var(--font-head); font-weight: 400; font-size: 22px; text-transform: uppercase; }
 .match { padding: 12px; border-radius: 10px; background: var(--surface); display: grid; gap: 4px; }
 .match a { color: var(--fg); font-weight: 700; }
 .notice { padding: 12px; border-radius: 10px; border: 1px solid var(--line); font-size: 14px; }
@@ -299,6 +307,10 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
     <div class="call"><span id="callWord" class="word"></span><span id="callWho" class="who"></span></div>
     <p id="callWhy" style="margin:6px 0 0"></p>
     <ul id="flags" class="flags"></ul>
+    <div id="checksBox" class="hidden" style="margin-top:12px">
+      <span class="muted small">Auction checks</span>
+      <ul id="checksList" class="findings" style="margin-top:6px"></ul>
+    </div>
     <div id="callBid" class="bidline hidden"><span id="callBidLabel">Max bid</span><span id="callBidAmt" class="kpi"></span></div>
     <p id="callEquity" class="muted small hidden" style="margin:6px 0 0"></p>
     <div class="row" style="margin-top:12px">
@@ -473,10 +485,12 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
   </form>
 </dialog>
 
+<div id="stageBar" class="stage hidden" role="status" aria-live="assertive"><b id="stageText"></b><span id="stageSub"></span></div>
 <script src="obd.js"></script>
 <script src="modes/codes.js"></script>
 <script src="modes/checkin.js"></script>
 <script src="modes/auction.js"></script>
+<script src="modes/auction-checks.js"></script>
 <script src="modes/trade.js"></script>
 <script src="app.js"></script>
 </body>

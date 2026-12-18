@@ -43,6 +43,19 @@
   calls: { good: 'Bid', watch: 'Caution', problem: 'Walk away' },
   scout: true,
 
+  // Big status bar at the bottom of the screen for each step (key on, start it, idling, ready for the lane drive)
+  stages: true,
+  // Auction checks (modes/auction-checks.js): misfire cause, 6- or 10-speed, timing chain, 10-speed shifts.
+  // Engines where a suspected dead cylinder is Walk away (Jonathan: "I'll never buy a 5.0 with a known or
+  // suspected bad cylinder"). On other engines it's Caution with a compression test.
+  deadCylinderWalkAway: ['5.0'],
+  // A cylinder misfiring on at least this share of its firings at idle AND under load counts as steady
+  // (a dead cylinder, or a completely dead coil). 0.10 = 1 firing in 10.
+  steadyMisfireShare: 0.10,
+  // Start-up rattle on a 3.5 or 2.7 EcoBoost or a 5.0 (cam phasers / timing chain): 'soft' = Caution, 'hard' = Walk away
+  rattleFlag: 'soft',
+  // The 6- or 10-speed callout shows only where it can be either (2017 F-150s, 2018-2020 3.3 V6), or where the lane drive disagrees with the VIN.
+
   destination: 'phone',
   keepDays: 8,                   // the same unit can show up at next week's auction
   keepOptions: [1, 8, 30]
