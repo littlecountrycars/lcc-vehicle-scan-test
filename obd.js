@@ -132,6 +132,15 @@
       let ans = this.hdr && this.script[this.hdr + ':' + cmd] !== undefined ? this.script[this.hdr + ':' + cmd] : this.script[cmd];
       if (this.hdr && cmd === '19028F' && ans === undefined) ans = 'NO DATA';
       if (typeof ans === 'function') ans = ans();
+      // Several PIDs in one request ("010D0C04"): answer with each PID's data in one reply, like a CAN truck
+      if (ans === undefined && /^01([0-9A-F]{2}){2,6}$/.test(cmd)) {
+        const parts = [];
+        for (let i = 2; i < cmd.length; i += 2) {
+          let a = this.script['01' + cmd.substr(i, 2)]; if (typeof a === 'function') a = a();
+          if (typeof a === 'string' && /^41 /.test(a)) parts.push(a.split('\r')[0].slice(3));
+        }
+        if (parts.length) ans = '41 ' + parts.join(' ');
+      }
       if (ans === undefined) ans = cmd.startsWith('AT') ? 'OK' : 'NO DATA';
       await sleep(cmd === '0100' ? 700 : 60);
       this._cb(ans + '\r\r>');
@@ -211,9 +220,17 @@
     DEMO_TRUCK['010C'] = () => DEMO_TRUCK.driveAt ? '41 0C ' + b2(Math.round(demoDrive().rpm * 4)) : idleRpm();
     DEMO_TRUCK['0111'] = '41 11 30';
     const cyl = [3, 2, 61, 4, 1, 0, 2, 3];
+    // Cylinder 3's count this trip keeps climbing while it runs, faster under load (a weak coil or plug)
+    let mis3 = 40, misAt = 0;
+    const count = (i, n) => {
+      if (i !== 2) return Math.round(n * 1.4);
+      const now = Date.now();
+      if (misAt && DEMO_TRUCK.demoRunning) mis3 += ((now - misAt) / 1000) * (DEMO_TRUCK.driveAt ? 6 : 0.6);
+      misAt = now; return Math.round(mis3);
+    };
     cyl.forEach((n, i) => {
       const mid = hex2(0xa2 + i);
-      DEMO_TRUCK['06' + mid] = '013\r0: 46 ' + mid + ' 0B 24 ' + b2(n) + '\r1: 00 00 FF FF ' + mid + ' 0C 24\r2: ' + b2(Math.round(n * 1.4)) + ' 00 00 FF FF 00';
+      DEMO_TRUCK['06' + mid] = () => '013\r0: 46 ' + mid + ' 0B 24 ' + b2(n) + '\r1: 00 00 FF FF ' + mid + ' 0C 24\r2: ' + b2(count(i, n)) + ' 00 00 FF FF 00';
     });
   })();
 
@@ -536,25 +553,29 @@
     }
 
     // Engine computer's own misfire counters, per cylinder (CAN trucks, roughly 2008 and newer)
-    if (elm.isCan) {
-      const supMsgs = await q('06A0', 4000);
-      const sm = supMsgs.find((m) => m[0] === 0x46 && m[1] === 0xa0);
-      if (sm) {
-        const cyls = [];
-        const bits = sm.slice(2, 6);
-        for (let cyl = 1; cyl <= 12; cyl++) {
-          const mid = 0xa1 + cyl;
-          const n = mid - 0xa1; // bit index for MID A2.. from A1
-          const byte = bits[Math.floor(n / 8)], bit = 0x80 >> (n % 8);
-          if (byte & bit) {
-            const vals = parseMode06(await q('06' + hex2(mid), 4000), mid);
-            if (vals[0x0b] !== undefined || vals[0x0c] !== undefined) cyls.push({ cyl, avg10: vals[0x0b] ?? null, lastTrip: vals[0x0c] ?? null });
-          }
-        }
-        if (cyls.length) r.misfires = cyls;
+    r.misfires = await readMisfires(elm, r.errors);
+    return r;
+  }
+  /* Per-cylinder misfire counters (Mode 06, MID A2..AD = cylinders 1-12). TID 0C counts this drive cycle
+     (since the key was turned on), TID 0B is the average of the last 10 trips. Reading them twice and
+     subtracting gives the misfires in between, e.g. during the idle or during the lane drive.
+     Returns [{ cyl, avg10, lastTrip, t }] or null when the truck doesn't share them. */
+  async function readMisfires(elm, errors) {
+    if (!elm.isCan) return null;
+    const q = async (cmd) => { try { return parseMessages(await elm.send(cmd, 4000), elm.isCan); } catch (e) { if (errors) errors.push(cmd + ': ' + e.message); return []; } };
+    const sm = (await q('06A0')).find((m) => m[0] === 0x46 && m[1] === 0xa0);
+    if (!sm) return null;
+    const cyls = [], bits = sm.slice(2, 6), t = Date.now();
+    for (let cyl = 1; cyl <= 12; cyl++) {
+      const n = cyl; // MID A2 is bit 1 counting from A1
+      const byte = bits[Math.floor(n / 8)], bit = 0x80 >> (n % 8);
+      if (byte & bit) {
+        const mid = 0xa1 + cyl;
+        const vals = parseMode06(await q('06' + hex2(mid)), mid);
+        if (vals[0x0b] !== undefined || vals[0x0c] !== undefined) cyls.push({ cyl, avg10: vals[0x0b] ?? null, lastTrip: vals[0x0c] ?? null, t });
       }
     }
-    return r;
+    return cyls.length ? cyls : null;
   }
   const trim = (b) => Math.round(((b - 128) * 100 / 128) * 10) / 10;
 
@@ -751,25 +772,62 @@
   }
 
   /* ---------- Test drive recorder ---------- */
+  /* Several PIDs in one request ("010D0C04"): CAN trucks answer them all in one reply, which roughly
+     halves the trips to a slow Bluetooth adapter. Lengths say where each PID's data ends in the reply. */
+  const PID_LEN = { 0x04: 1, 0x05: 1, 0x06: 1, 0x07: 1, 0x08: 1, 0x09: 1, 0x0c: 2, 0x0d: 1, 0x0e: 1, 0x11: 1, 0xa4: 4 };
+  function parseMulti(msgs, pids) {
+    const out = {};
+    for (const m of msgs) {
+      if (m[0] !== 0x41) continue;
+      let i = 1;
+      while (i < m.length) {
+        const pid = m[i], n = PID_LEN[pid];
+        if (!n || !pids.includes(pid) || i + 1 + n > m.length) break;
+        if (out[pid] === undefined) out[pid] = m.slice(i + 1, i + 1 + n);
+        i += 1 + n;
+      }
+    }
+    return out;
+  }
+  // opts.extras: more readings to rotate in, as [pid, key, decode] (e.g. fuel trims, transmission gear)
   async function driveLog(elm, opts = {}) {
     const onSample = opts.onSample || (() => {});
     const supported = new Set(opts.supported || []);
-    const S = []; const r = { start: new Date().toISOString(), samples: S, errors: [] };
+    const S = []; const r = { start: new Date().toISOString(), samples: S, errors: [], multi: false };
     const get = async (pid) => { try { return pidData(parseMessages(await elm.send('01' + hex2(pid), 2000), elm.isCan), pid); } catch (e) { return null; } };
-    const extras = [[0x05, 'coolantF', (d) => Math.round((d[0] - 40) * 9 / 5 + 32)], [0x04, 'load', (d) => Math.round(d[0] * 100 / 255)], [0x11, 'throttle', (d) => Math.round(d[0] * 100 / 255)]]
+    const extras = [[0x05, 'coolantF', (d) => Math.round((d[0] - 40) * 9 / 5 + 32)], [0x04, 'load', (d) => Math.round(d[0] * 100 / 255)], [0x11, 'throttle', (d) => Math.round(d[0] * 100 / 255)], ...(opts.extras || [])]
       .filter(([pid]) => !supported.size || supported.has(pid));
-    let k = 0;
+    // Try the one-request way first (CAN only); fall back to one PID at a time if the adapter or truck won't
+    let multi = !!elm.isCan && opts.multi !== false, tries = 0, k = 0;
     while (!(opts.signal && opts.signal.aborted)) {
       const s = { t: Date.now() };
-      const sp = await get(0x0d); if (sp) s.mph = sp[0] * 0.621371;
-      const rp = await get(0x0c); if (rp) s.rpm = ((rp[0] << 8) + rp[1]) / 4;
-      if (extras.length) { const [pid, key, fn] = extras[k++ % extras.length]; const d = await get(pid); if (d) s[key] = fn(d); }
+      const ex = extras.length ? extras[k++ % extras.length] : null;
+      if (multi) {
+        const pids = [0x0d, 0x0c].concat(ex ? [ex[0]] : []);
+        let got = {};
+        try { got = parseMulti(parseMessages(await elm.send('01' + pids.map(hex2).join(''), 2500), elm.isCan), pids); } catch (e) {}
+        if (got[0x0d] && got[0x0c]) { r.multi = true; tries = 0;
+          s.mph = got[0x0d][0] * 0.621371; s.rpm = ((got[0x0c][0] << 8) + got[0x0c][1]) / 4;
+          if (ex && got[ex[0]]) s[ex[1]] = ex[2](got[ex[0]]);
+        } else if (++tries >= 3 && !r.multi) { multi = false; r.errors.push('Adapter does not take several PIDs at once; reading one at a time'); }
+        else if (tries >= 3) { multi = false; r.errors.push('Several-PID reads stopped working; reading one at a time'); }
+      }
+      if (!multi && s.mph == null && s.rpm == null) {
+        const sp = await get(0x0d); if (sp) s.mph = sp[0] * 0.621371;
+        const rp = await get(0x0c); if (rp) s.rpm = ((rp[0] << 8) + rp[1]) / 4;
+        if (ex) { const d = await get(ex[0]); if (d) s[ex[1]] = ex[2](d); }
+      }
       if (s.mph != null || s.rpm != null) { S.push(s); onSample(s, S); }
       if (S.length > 20000) break;
     }
     r.end = new Date().toISOString();
+    // How fast this adapter read: speed and RPM pairs per second
+    const secs = S.length > 1 ? (S[S.length - 1].t - S[0].t) / 1000 : 0;
+    r.rate = secs > 0 ? Math.round((S.length / secs) * 10) / 10 : null;
     return r;
   }
+  // PID A4 (newer trucks): the gear the transmission is actually in, and that gear's ratio
+  const decodeGear = (d) => ({ gear: (d[1] >> 4) & 15 || null, ratio: ((d[2] << 8) + d[3]) / 1000 || null }); // [A] flags, [B] high nibble = gear, [C,D] ratio x1000
   async function afterDrive(elm) {
     const q = async (cmd) => { try { return parseMessages(await elm.send(cmd, 8000), elm.isCan); } catch (e) { return []; } };
     return { stored: parseDtcs(await q('03'), 0x43, elm.isCan), pending: parseDtcs(await q('07'), 0x47, elm.isCan) };
@@ -1071,7 +1129,7 @@
 
   const stockFromVin = (vin) => (vin && vin.length >= 6 ? vin.slice(-6).toUpperCase() : null);
   const OBD = { SerialTransport, BleTransport, DemoTransport, DEMO_TRUCK, Elm, runScan, assess, describeCode, codeSeverity,
-    idleCheck, assessIdle, parseMode06, stockFromVin, fixFor, partLinks, crankTest, assessCrank, TIER_WORD,
+    idleCheck, assessIdle, parseMode06, readMisfires, parseMulti, decodeGear, stockFromVin, fixFor, partLinks, crankTest, assessCrank, TIER_WORD,
     freezeFrame, describeFreeze, moduleScan, assessModules, moduleFix, makeFamily, driveLog, afterDrive, assessDrive,
     parseMessages, parseDtcs, parseVin, parseMonitors, parseSupport, vinCheckOk, decodeDtc, cleanLines };
   if (typeof module !== 'undefined' && module.exports) module.exports = OBD; else root.OBD = OBD;

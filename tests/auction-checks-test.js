@@ -1,0 +1,68 @@
+/* Auction checks, plain node (no browser): the 6- or 10-speed rule, gears from a lane drive, and the misfire
+   cause. Run: node tests/auction-checks-test.js (demo-test.js runs it too). */
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.resolve(__dirname, '..');
+const sandbox = { window: {}, console };
+vm.createContext(sandbox);
+for (const f of ['modes/auction.js', 'modes/auction-checks.js']) vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), sandbox, { filename: f });
+const A = sandbox.window.LCC_MODES.auction;
+const T = A.checks._test;
+let failed = 0;
+const ok = (cond, msg) => { console.log((cond ? '  ok   ' : '  FAIL ') + msg); if (!cond) failed++; };
+
+console.log('\nauction checks: 6- or 10-speed rule');
+const truck = (year, engine, extra) => ({ decoded: Object.assign({ year: String(year), make: 'FORD', model: 'F-150', engine }, extra || {}), vin: (extra && extra.vin) || '' });
+const rule = (rec) => T.transRule(T.engineOf(rec));
+const cases = [
+  [truck(2016, '5.0L V8'), 6, false, '2016 5.0: 6-speed, no callout'],
+  [truck(2017, '3.5L V6', { turbo: 'Yes' }), 10, true, '2017 3.5 EcoBoost: 10-speed, callout'],
+  [truck(2017, '3.5L V6', { vin: '1FTEW1E8XHFA00001' }), 6, true, '2017 3.5 plain V6 (VIN 8th digit 8): 6-speed'],
+  [truck(2017, '5.0L V8'), 6, true, '2017 5.0: 6-speed'],
+  [truck(2017, ''), null, true, '2017 with no engine from the VIN lookup: unknown, never a guessed 6-speed'],
+  [truck(2019, '3.3L V6'), 6, true, '2019 3.3: 6-speed, callout'],
+  [truck(2019, '5.0L V8'), 10, false, '2019 5.0: 10-speed, no callout'],
+  [truck(2022, '2.7L V6'), 10, false, '2022 2.7: 10-speed, no callout'],
+];
+for (const [rec, gears, amb, msg] of cases) { const r = rule(rec); ok(r.gears === gears && r.ambiguous === amb, msg + ' (' + r.why + ')'); }
+
+console.log('\nauction checks: gears from the lane drive');
+const drive = (ratios) => { const s = []; let t = 0; for (const r of ratios) for (let i = 0; i < 6; i++) { const mph = 10 + i; s.push({ t: t += 250, mph, rpm: Math.round(r * mph) }); } return s; };
+// RPM per mph in each gear (axle 3.55, 275/65R18): 10R80 2nd..7th, 6R80 1st..4th
+ok(T.gearsFromDrive(drive([180, 135, 110, 90, 77, 65])).verdict === 10, '10-speed steps read as a 10-speed');
+ok(T.gearsFromDrive(drive([170, 95, 65, 50])).verdict === 6, '6-speed steps read as a 6-speed');
+ok(T.gearsFromDrive([{ t: 1, mph: 20, rpm: 1500, gear: { gear: 8, ratio: 0.8 } }]).verdict === 10, 'transmission reporting 8th gear reads as a 10-speed');
+ok(T.gearsFromDrive([]).verdict === null, 'no drive: no verdict');
+
+console.log('\nauction checks: misfire cause');
+const cyls = (n, f) => Array.from({ length: n }, (_, i) => ({ cyl: i + 1, avg10: 0, lastTrip: f(i + 1) }));
+const scene = (disp, start, idle, after, trims) => ({
+  decoded: { year: '2018', model: 'F-150', engine: disp + 'L V8', cyl: '8' },
+  idle: Object.assign({ misfires: idle }, trims || {}),
+  auctionChecks: { misStart: start, misAfterDrive: after, idleRevs: 175, /* 15 s at 700 rpm */ driveRevs: 6000 },
+  scan: { stored: [], pending: [] }
+});
+const cause = (rec) => T.misfireCause(rec, T.engineOf(rec));
+const zero = cyls(8, () => 0);
+// 5.0 dead cylinder 4: about a quarter of its firings miss, idle and drive
+let r = cause(scene('5.0', zero, cyls(8, (c) => (c === 4 ? 25 : 0)), cyls(8, (c) => (c === 4 ? 25 + 800 : 0))));
+ok(r.level === 'problem' && r.flag && r.flag.sev === 'hard' && /dead cylinder/.test(r.title), '5.0 steady misfire on one cylinder: suspected dead cylinder, hard flag (Walk away)');
+r = cause(scene('3.5', zero, cyls(8, (c) => (c === 4 ? 25 : 0)), cyls(8, (c) => (c === 4 ? 25 + 800 : 0))));
+ok(r.flag && r.flag.sev === 'soft', 'same on a non-5.0: soft flag, compression test');
+r = cause(scene('5.0', zero, cyls(8, (c) => (c === 3 ? 6 : 0)), cyls(8, (c) => (c === 3 ? 6 + 400 : 0))));
+ok(/Coil or plug on cylinder 3/.test(r.title) && !r.flag, 'worse under load: coil or plug, no red flag (' + r.title + ')');
+r = cause(scene('5.0', zero, cyls(8, (c) => (c === 6 ? 12 : 0)), cyls(8, (c) => (c === 6 ? 13 : 0)), { ltft2: 12, stft2: [2] }));
+ok(/Injector or vacuum leak near cylinder 6/.test(r.title), 'idle only, that bank lean: injector or vacuum leak (' + r.title + ')');
+r = cause(scene('5.0', zero, cyls(8, (c) => ([1, 4, 6, 7].includes(c) ? 10 : 0)), cyls(8, (c) => ([1, 4, 6, 7].includes(c) ? 10 : 0)), { ltft1: 12, ltft2: 13 }));
+ok(/Random misfires on several cylinders, running lean on both sides/.test(r.title), 'several cylinders, both banks lean: air or fuel (' + r.title + ')');
+r = cause(scene('5.0', zero, cyls(8, (c) => (c === 2 ? 40 : 0)), null));
+ok(r.level === 'problem' && r.flag && r.flag.sev === 'soft' && /lane drive/.test(r.title), 'heavy at idle on a 5.0 before the drive: finish the lane drive (' + r.title + ')');
+r = cause(scene('5.0', zero, cyls(8, (c) => (c === 3 ? 12 : 0)), cyls(8, (c) => (c === 3 ? 12 + 1500 : 0))));
+ok(/Coil or plug on cylinder 3/.test(r.title) && !r.flag, 'some at idle, far worse under load: still coil or plug, not a dead cylinder (' + r.title + ')');
+r = cause(scene('5.0', zero, zero, zero));
+ok(r.level === 'good', 'no misfires: good');
+
+if (require.main === module) { console.log(failed ? '\n' + failed + ' FAILED' : '\nall passed'); process.exit(failed ? 1 : 0); }
+module.exports = () => failed;
