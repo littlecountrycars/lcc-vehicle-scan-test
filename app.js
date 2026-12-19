@@ -540,6 +540,9 @@
   }
   // What the bar says when nothing is running, from what's been done so far
   function stageNow() {
+    // Compact: a step that's done shrinks to its result, with a small button to run it again
+    $('idleCard').classList.toggle('done', !!(current && current.idleAssessment));
+    $('driveCard').classList.toggle('done', !!(current && current.driveAssessment));
     if (!current || !M.stages || !picked()) { stage(null); return; }
     if (busy) return;
     const running = current.scan && current.scan.engineRunning;
