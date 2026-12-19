@@ -45,6 +45,9 @@
 
   // Big status bar at the bottom of the screen for each step (key on, start it, idling, ready for the lane drive)
   stages: true,
+  // One phone screen per step (Jonathan, Dec 19: "way too long, lots of scrolling"): the call and sale price on top,
+  // codes, readings, recon lines, notes and the bid math fold behind taps. Set false for the long layout.
+  compact: true,
   // Engine codes: list only the ones turning on the check engine light (Jonathan, Dec 18: "I don't really want to
   // know about codes that are stored but won't throw a check engine light"). Others are only counted in one line.
   // Walk away rules (camshaft, transmission codes) still look at every code. Set false to list them all again.
