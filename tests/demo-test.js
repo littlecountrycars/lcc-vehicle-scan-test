@@ -56,6 +56,7 @@ async function runMode(browser, base, mode) {
   ok(true, 'vehicle read by itself after connecting');
   ok(/1FTEW1EP4JFD00042/.test(await page.textContent('#vehFacts')), 'VIN shown in the vehicle card');
   ok((await page.inputValue('#miles')) !== '', 'miles filled from the truck');
+  ok(await page.$eval('#connectCard', (e) => e.classList.contains('slim')), 'scanner card shrinks to one line once the vehicle is read');
   if (!viaLink) {
     ok((await page.$$('#pickList button')).length === 4, 'four options: Read codes, Check-In, Auction, Trade');
     await page.click('#pick-' + mode);
@@ -249,6 +250,7 @@ async function testCopy(browser, base) {
   const base = 'http://localhost:' + server.address().port + '/';
   failed += require('./auction-checks-test.js')();
   failed += require('./cel-codes-test.js')();
+  failed += require('./vin-basics-test.js')();
   const browser = await chromium.launch();
   try {
     await migration(browser, base);
