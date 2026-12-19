@@ -155,6 +155,8 @@
     return /^(1F|2F|3F|NM0|MAJ|5LM|1LN|2LM|3LN)/.test(rec.vin || '') ? 'Ford' : '';
   }
   function codesOf(rec) { return rec.assessment.findings.filter((f) => f.code).map((f) => f.code); }
+  // Engine codes listed for this record (a mode with engineCodesMilOnly lists only the ones lighting the light)
+  function shownCodes(rec) { return new Set(codesOf(rec)).size; }
   function bigTicket(rec) {
     const c = codesOf(rec).filter((x) => OBD.fixFor(x).tier === '$$$');
     const idleBad = rec.idleAssessment && rec.idleAssessment.findings.some((f) => /Active misfire|Rough idle/.test(f.title) && f.level === 'problem');
@@ -245,6 +247,7 @@
     const first = !current.mode;
     if (!first) keepFields();
     current.mode = id; M = MODES[id]; store.set(LS.mode, id); pickOpen = false; autoPick = null;
+    current.assessment = buildAssessment(current.scan, null, M);   // the mode decides which engine codes are listed
     if (MODES[new URLSearchParams(location.search).get('mode')]) history.replaceState(null, '', location.pathname + location.hash);
     // Stock # (last 6 of the VIN) or a typed lane / run #
     if (!current.stockTyped) current.stock = M.stockFromVin ? OBD.stockFromVin(current.vin) || '' : (M.nextBumpsNumber ? nextLane : '');
@@ -356,8 +359,9 @@
   }
 
   /* ---------- scan ---------- */
-  function buildAssessment(r, miles) {
-    const a = OBD.assess(r, miles);
+  // m: the mode it's for (its engineCodesMilOnly decides whether background engine codes are listed)
+  function buildAssessment(r, miles, m) {
+    const a = OBD.assess(r, miles, { milOnly: !!(m && m.engineCodesMilOnly) });
     if (r.freeze) a.findings.forEach((f) => { if (f.code === r.freeze.code) f.detail += ' ' + OBD.describeFreeze(r.freeze); });
     if (r.modules) {
       a.findings.push(...OBD.assessModules(r.modules));
@@ -434,8 +438,8 @@
       if (d.body) add('Body', d.body); }
     add('VIN', current.vin || 'Not readable', true);
     add('Computer odometer', current.scan.odometerMi ? fmtMi(current.scan.odometerMi) : null);
-    const codes = (current.scan.stored || []).length + (current.scan.pending || []).length;
-    add('Codes', codes ? codes + ' found' : 'None stored');
+    const codes = shownCodes(current);
+    add('Codes', codes ? codes + ' found' : M.engineCodesMilOnly ? 'None lighting the check engine light' : 'None stored');
   }
   function renderVehicle() {
     if (!current) return;
@@ -452,8 +456,8 @@
 
   function renderScan() {
     const r = current.scan, a = current.assessment;
-    const codes = (r.stored || []).length + (r.pending || []).length;
-    renderVerdict($('verdict'), a.overall, codes ? codes + ' trouble code' + (codes > 1 ? 's' : '') + ' found' : 'No trouble codes stored');
+    const codes = shownCodes(current);
+    renderVerdict($('verdict'), a.overall, codes ? codes + ' trouble code' + (codes > 1 ? 's' : '') + ' found' : M.engineCodesMilOnly ? 'No codes lighting the check engine light' : 'No trouble codes stored');
     renderFindings($('findings'), a.findings);
     const dl = $('readings'); dl.textContent = '';
     const add = (k, v, wide) => { if (v == null || v === '') return; const d = document.createElement('div'); if (wide) d.className = 'wide';
