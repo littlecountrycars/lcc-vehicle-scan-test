@@ -342,8 +342,7 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
     <p id="callWhy" style="margin:6px 0 0"></p>
     <ul id="flags" class="flags"></ul>
     <div id="checksBox" class="hidden" style="margin-top:12px">
-      <span class="muted small">Auction checks</span>
-      <ul id="checksList" class="findings" style="margin-top:6px"></ul>
+      <span id="checksBoxTitle" class="muted small">Auction checks</span>
     </div>
     <div id="callPrice"></div>
     <div id="callBid" class="bidline hidden"><span id="callBidLabel">Max bid</span><span id="callBidAmt" class="kpi"></span></div>
@@ -353,6 +352,11 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
       <button id="nextTop" class="btn" style="flex:1">Next vehicle</button>
     </div>
     <p id="scoutHint" class="muted small hidden" style="margin:8px 0 0">VIN copied. In SCOUT, paste it into Check a truck, then come back here and type SCOUT's <b>expected sale price</b>. This app takes off this vehicle's recon and your profit.</p>
+  </section>
+
+  <section id="checksCard" class="card hidden">
+    <h2 id="checksTitle">Checks</h2>
+    <ul id="checksList" class="findings"></ul>
   </section>
 
   <section id="resultCard" class="card hidden">
@@ -535,8 +539,8 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
 <script src="modes/codes.js"></script>
 <script src="modes/checkin.js"></script>
 <script src="modes/auction.js"></script>
-<script src="modes/auction-checks.js"></script>
 <script src="modes/trade.js"></script>
+<script src="modes/deep-checks.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

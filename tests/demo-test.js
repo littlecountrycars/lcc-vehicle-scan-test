@@ -4,7 +4,7 @@
    Checks: connecting reads the vehicle by itself; each option (Read codes, Check-In, Auction, Trade) shows its
    own steps, idles, drives and shows its result; saved scans open a summary; Auction and Trade never call monday.com;
    no mode ever sends mode 04 (clear codes); old Check-In/Acquisition data carries over; Auction shows its stage
-   bar and Auction checks (tests/auction-checks-test.js covers the misfire and transmission logic); a camshaft code is
+   bar and Auction checks (tests/deep-checks-test.js covers the misfire and transmission logic); a camshaft code is
    Walk away in Auction only and a SuperCab takes its own line off the max bid. */
 const http = require('http');
 const fs = require('fs');
@@ -92,8 +92,8 @@ async function runMode(browser, base, mode) {
     if (SHOTS) { await page.locator('#idleCard').scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(SHOTS, mode + '-2-idle.png') }); }
     if (mode === 'auction') {
       ok(await page.isVisible('#stageBar') && /Ready for lane drive/i.test(await page.textContent('#stageText')), 'big status at the bottom after the idle: ' + await page.textContent('#stageText'));
-      ok(await page.isVisible('#checksBox'), 'Auction checks card shown');
-    } else ok(!(await page.isVisible('#stageBar')) && !(await page.isVisible('#checksBox')), 'Trade: no stage bar, no Auction checks');
+      ok(await page.isVisible('#checksBox') && !(await page.isVisible('#checksCard')) && (await page.textContent('#checksBoxTitle')) === 'Auction checks', 'Auction checks shown in the call card at the top');
+    } else ok(!(await page.isVisible('#stageBar')) && !(await page.isVisible('#checksCard')) && !(await page.isVisible('#checksBox')), 'Trade: no stage bar, no deep checks');
   }
   if (mode !== 'codes') {
   await page.click('#driveBtn');
@@ -105,6 +105,8 @@ async function runMode(browser, base, mode) {
     ok(await page.isVisible('#feltBox'), 'shift blip asks whether it felt like it slipped');
     await page.click('#feltNo');
     ok(/no slip felt/i.test(await page.textContent('#driveFindings')), 'answering No marks it fine: ' + (await page.textContent('#driveVerdict')).trim());
+    ok(await page.isVisible('#checksCard') && (await page.textContent('#checksTitle')) === 'Engine & transmission checks', 'Check-In shows the same deep checks as Auction');
+    ok(/Done/i.test(await page.textContent('#stageText')), 'Check-In status after the drive: ' + await page.textContent('#stageText'));
   }
   ok((await page.textContent('#estTotal')) !== '', 'estimate total ' + await page.textContent('#estTotal'));
   if (mode === 'auction') {
@@ -247,7 +249,7 @@ async function testCopy(browser, base) {
 (async () => {
   await new Promise((r) => server.listen(0, r));
   const base = 'http://localhost:' + server.address().port + '/';
-  failed += require('./auction-checks-test.js')();
+  failed += require('./deep-checks-test.js')();
   failed += require('./cel-codes-test.js')();
   const browser = await chromium.launch();
   try {
