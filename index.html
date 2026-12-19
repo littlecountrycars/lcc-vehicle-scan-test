@@ -111,6 +111,26 @@ ul.findings li.big b { font-family: var(--font-head); font-weight: 400; font-siz
 .notice.ok { border-color: var(--good); }
 .card { scroll-margin-top: 72px; }
 .callcard { border-width: 3px; }
+/* Folded detail (any mode can fold; compact modes start them closed) */
+details.fold > summary { cursor: pointer; list-style: none; font-weight: 700; min-height: 40px; display: flex; align-items: center; gap: 8px; color: var(--fg); }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary::before { content: ''; width: 0; height: 0; border-left: 7px solid var(--lcc-orange); border-top: 5px solid transparent; border-bottom: 5px solid transparent; transition: transform .15s; }
+details.fold[open] > summary::before { transform: rotate(90deg); }
+details.fold > summary .n { color: var(--muted); font-weight: 400; }
+/* Compact (Auction): one phone screen per step */
+body.compact main { gap: 8px; padding: 8px 12px; }
+body.compact .card { padding: 12px 14px; }
+body.compact .card h2 { font-size: 18px; margin-bottom: 4px; }
+body.compact .verdict { padding: 10px 14px; }
+body.compact .verdict .kpi { font-size: 22px; }
+body.compact .spark { display: none; }
+body.compact #callPrice .f { margin-top: 10px; }
+body.compact #idleIntro { margin-bottom: 8px; }
+body.compact #checksList li .cd { display: none; }
+body.compact #checksList li.showd .cd { display: block; }
+#checksList .why { border: 0; background: none; color: var(--lcc-orange); font-weight: 700; padding: 0 0 0 8px; min-height: 0; cursor: pointer; font-size: 14px; }
+#checksList li.foldrow { display: block; background: none; padding: 0; }
+#checksList li.foldrow::before { display: none; }
 .callcard.good { border-color: var(--good); } .callcard.watch { border-color: var(--lcc-orange); } .callcard.problem { border-color: var(--problem); }
 .call { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .call .word { font-family: var(--font-head); font-size: 44px; line-height: 1; text-transform: uppercase; }
@@ -286,7 +306,7 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
     </div>
     <div id="vehInfo" class="hidden">
       <p id="vehName" class="vehname"></p>
-      <dl id="vehFacts" class="readings"></dl>
+      <details id="vehMore" class="fold" open><summary>Vehicle details</summary><dl id="vehFacts" class="readings"></dl></details>
       <div class="grid3" style="margin-top:12px">
         <label class="f">Miles<input id="miles" type="number" inputmode="numeric" placeholder="From dash"></label>
         <label class="f"><span id="stockLabel">Stock #</span><input id="stock" type="text" autocapitalize="characters" placeholder="Optional"></label>
@@ -311,6 +331,7 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
       <span class="muted small">Auction checks</span>
       <ul id="checksList" class="findings" style="margin-top:6px"></ul>
     </div>
+    <div id="callPrice"></div>
     <div id="callBid" class="bidline hidden"><span id="callBidLabel">Max bid</span><span id="callBidAmt" class="kpi"></span></div>
     <p id="callEquity" class="muted small hidden" style="margin:6px 0 0"></p>
     <div class="row" style="margin-top:12px">
@@ -323,6 +344,7 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
   <section id="resultCard" class="card hidden">
     <h2>Health</h2>
     <div id="verdict" class="verdict"></div>
+    <details id="healthMore" class="fold" open><summary>Codes, readings and self-tests</summary>
     <ul id="findings" class="findings"></ul>
     <dl id="readings" class="readings"></dl>
     <div id="extraNotes" style="display:grid; gap:8px; margin-top:12px"></div>
@@ -331,11 +353,13 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
       <div id="mons" class="mons"></div>
       <p class="muted small" style="margin:8px 0 0">Checks the engine computer runs on itself while driving. Clearing codes or disconnecting the battery resets them to not finished, and they take 50&ndash;100 miles of mixed driving to finish. Several not finished with few miles since codes were cleared can mean someone cleared codes to hide a problem.</p>
     </div>
+    </details>
   </section>
 
   <section id="idleCard" class="card hidden">
     <h2>Battery, idle &amp; misfires</h2>
-    <div id="crankBox" style="margin-bottom:16px">
+    <details id="crankMore" class="fold" open style="margin-bottom:12px"><summary>Cranking test (engine off first)</summary>
+    <div id="crankBox" style="margin-bottom:4px">
       <p class="muted" style="margin:0 0 8px"><b style="color:var(--fg)">Cranking test.</b> Engine off, key on. Tap start, then start the truck within 5 seconds. It watches battery voltage while it cranks.</p>
       <button id="crankBtn" class="btn block">Start cranking test</button>
       <div id="crankLive" class="hidden" style="margin-top:10px">
@@ -344,6 +368,7 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
       </div>
       <ul id="crankFindings" class="findings hidden"></ul>
     </div>
+    </details>
     <p id="idleIntro" class="muted" style="margin:0 0 12px">Truck warmed up, in park, A/C and lights off. Takes 30 seconds; don't touch the gas.</p>
     <button id="idleBtn" class="btn dark block">Run 30-second idle check</button>
     <div id="idleLive" class="hidden" style="margin-top:12px">
@@ -353,13 +378,13 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
     </div>
     <div id="idleResult" class="hidden" style="margin-top:12px">
       <div id="idleVerdict" class="verdict"></div>
-      <ul id="idleFindings" class="findings"></ul>
+      <details id="idleMore" class="fold" open><summary>What the idle found</summary><ul id="idleFindings" class="findings"></ul></details>
     </div>
   </section>
 
   <section id="driveCard" class="card hidden">
     <h2><span id="driveTitle">Test drive</span></h2>
-    <p id="driveIntro" class="muted" style="margin:0 0 12px"></p>
+    <details id="driveHow" class="fold" open style="margin-bottom:12px"><summary>How to drive it</summary><p id="driveIntro" class="muted" style="margin:0"></p></details>
     <button id="driveBtn" class="btn dark block">Start test drive</button>
     <div id="driveLive" class="hidden" style="margin-top:12px">
       <div class="grid2">
@@ -371,7 +396,7 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
     </div>
     <div id="driveResult" class="hidden" style="margin-top:12px">
       <div id="driveVerdict" class="verdict"></div>
-      <ul id="driveFindings" class="findings"></ul>
+      <details id="driveMore" class="fold" open><summary>What the drive found</summary><ul id="driveFindings" class="findings"></ul></details>
       <div id="feltBox" class="hidden" style="margin-top:12px">
         <p style="margin:0 0 8px"><b>Did it feel like it slipped or flared on a shift?</b></p>
         <div class="row"><button id="feltYes" class="btn" style="flex:1">Yes, it slipped</button><button id="feltNo" class="btn" style="flex:1">No, shifted fine</button></div>
@@ -382,23 +407,29 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
   <section id="sendCard" class="card hidden">
     <h2><span id="sendTitle">Estimate &amp; send</span></h2>
     <div id="estBox" style="display:grid; gap:8px; margin-bottom:12px">
+      <details id="estMore" class="fold" open><summary>Recon lines</summary>
+      <div style="display:grid; gap:8px">
       <span id="estHint" class="muted small"></span>
       <ul id="estLines" class="est"></ul>
       <div class="row"><input id="estNewDesc" type="text" placeholder="Add a line (tires, detail, glass&hellip;)" style="flex:2; min-width:0"><input id="estNewAmt" type="number" inputmode="numeric" placeholder="$" style="flex:1; min-width:0"><button id="estAdd" class="btn">Add</button></div>
+      </div>
+      </details>
       <div class="esttotal"><span id="estName">Day-1 estimate</span><span id="estTotal" class="kpi">$0</span></div>
       <div id="estWarn" class="notice err hidden"></div>
     </div>
     <div id="bidBox" data-money="bid" style="display:grid; gap:8px; margin-bottom:14px">
       <h3 id="bidTitle" style="font-size:20px; text-transform:uppercase">Max bid</h3>
       <div class="grid2">
-        <label class="f"><span id="priceLabel">Expected sale price</span><input id="salePrice" type="number" inputmode="numeric" placeholder="From SCOUT"></label>
+        <div id="priceSlot"><label id="priceField" class="f"><span id="priceLabel">Expected sale price</span><input id="salePrice" type="number" inputmode="numeric" placeholder="From SCOUT"></label></div>
         <div style="display:grid; align-content:end"><button id="scoutBtn" class="btn">Open SCOUT</button></div>
       </div>
       <label class="f" data-modes="trade">Payoff (what the customer still owes)<input id="payoff" type="number" inputmode="numeric" placeholder="0"></label>
+      <details id="bidMore" class="fold" open><summary>How it adds up</summary>
       <span id="priceHint" class="muted small"></span>
       <div id="bidMath" class="math"></div>
+      </details>
     </div>
-    <label class="f" style="margin-bottom:12px">Notes (optional)<textarea id="notes" placeholder="Anything you saw, heard or smelled; condition, color, options"></textarea></label>
+    <details id="notesMore" class="fold" open style="margin-bottom:12px"><summary>Notes</summary><label class="f">Notes (optional)<textarea id="notes" placeholder="Anything you saw, heard or smelled; condition, color, options"></textarea></label></details>
     <div data-dest="monday">
       <div id="matchBox" class="match"><span class="muted small">Looking up stock # on the board&hellip;</span></div>
       <div id="newBox" class="hidden" style="margin-top:10px; display:grid; gap:8px">

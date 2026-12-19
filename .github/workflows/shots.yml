@@ -1,0 +1,22 @@
+# Temporary (Auction screen redesign): screenshots of the demo-truck run. Remove before merging.
+name: Screenshots
+on:
+  push:
+    branches: [jonathan/auction-compact]
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-save playwright@1.63.0
+      - run: npx playwright install --with-deps chromium
+      - run: mkdir -p shots && SHOTS=shots node tests/demo-test.js
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots
