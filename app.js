@@ -184,6 +184,7 @@
     $('rescanBtn').textContent = has ? 'Read again' : 'Read vehicle';
     show($('pickCard'), has && (!on || pickOpen));
     show($('connectCard'), !(on && M.compact && transport));   // compact: the pill at the top shows the scanner
+    $('connectCard').classList.toggle('slim', !!transport && has);   // connected and a vehicle read: one line
     ['callCard', 'resultCard', 'idleCard', 'driveCard', 'sendCard'].forEach((id) => { if (!on) show($(id), false); });
     if (on) {
       show($('resultCard'));
@@ -420,6 +421,7 @@
         miles ? 'Miles read from the truck’s computer. If the dash is different, type the dash number.' : 'This vehicle doesn’t report mileage. Type it from the dash.'
       ].filter(Boolean).join(' ');
       show($('autoNote'));
+      if (!current.decoded && !current.demo) current.decoded = vinBasics(current.vin);   // year (and F-150 engine) from the VIN itself, until the lookup answers
       renderVehicle(); renderPick();
       decodeVin(current);
       if (autoPick && MODES[autoPick]) pick(autoPick);
@@ -444,6 +446,7 @@
     const add = (k, v, wide) => { if (v == null || v === '') return; const x = document.createElement('div'); if (wide) x.className = 'wide';
       const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; x.append(dt, dd); dl.appendChild(x); };
     const ck = M.checks && picked() ? M.checks.evaluate(current) : null, tr = ck && ck.trans;
+    if (d && d.local) add('VIN lookup', (current.lookup === 'waiting' || !navigator.onLine ? 'Waiting for signal' : 'Looking up\u2026') + '. Year' + (d.engine ? ' and engine' : '') + ' read from the VIN.', true);
     if (d) { add('Engine', d.engine); add('Drive', d.drive);
       if (tr) { if (tr.gears) add('Transmission', tr.gears + '-speed' + (tr.show ? '' : ' automatic')); else if (tr.show) add('Transmission', '6- or 10-speed? Lane drive tells'); }
       else if (d.gears) add('Transmission', d.gears + '-speed' + (d.trans ? ' ' + d.trans.toLowerCase() : ''));
@@ -503,13 +506,31 @@
     }
   }
 
+  /* Year from the VIN's 10th character, and on a 2015-2020 F-150 the engine from the 8th, with no signal needed.
+     Marked local: the NHTSA lookup replaces it when it answers. */
+  const VIN_YEAR = 'ABCDEFGHJKLMNPRSTVWXY';   // A = 2010 ... Y = 2030 (I, O, Q, U, Z are never used)
+  const F150_ENGINE = { 8: ['3.5', 'No'], F: ['5.0', 'No'], 5: ['5.0', 'No'], G: ['3.5', 'Yes'], P: ['2.7', 'Yes'], B: ['3.3', 'No'] };   // F = 5.0 through 2017, 5 = 5.0 from 2018
+  function vinBasics(vin) {
+    if (!vin || vin.length !== 17) return null;
+    const i = VIN_YEAR.indexOf(vin[9]); if (i < 0) return null;
+    const year = 2010 + i;
+    const f150 = /^1FT/.test(vin) && vin[5] === '1' && /[CE]/.test(vin[6]) && year >= 2015 && year <= 2020;
+    const en = f150 ? F150_ENGINE[vin[7]] : null;
+    const ok = en && !(en[0] === '3.3' && year < 2018) && !(en[0] === '3.5' && en[1] === 'No' && year > 2017) && !(vin[7] === 'F' && year > 2017) && !(vin[7] === '5' && year < 2018);
+    const engine = ok ? en[0] + 'L ' + (en[0] === '5.0' ? 'V8' : 'V6') + (en[1] === 'Yes' ? ' EcoBoost' : '') : '';
+    return { year: String(year), make: f150 ? 'FORD' : '', model: f150 ? 'F-150' : '', trim: '', engine, drive: vin[6] === 'E' && f150 ? '4WD' : '', gears: null, trans: '', body: '', cab: '', series: '',
+      cyl: ok ? (en[0] === '5.0' ? 8 : 6) : null, turbo: ok ? en[1] : '', local: true, label: [year, f150 ? 'Ford F-150' : '', engine].filter(Boolean).join(' ') };
+  }
   async function decodeVin(rec) {
     if (!rec.vin || rec.vin.length !== 17 || !navigator.onLine) return false;
     try {
-      const res = await fetch('https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/' + rec.vin + '?format=json');
+      // Give up after 10 seconds (a hung request otherwise never ends) and try again shortly
+      const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 10000);
+      const res = await fetch('https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/' + rec.vin + '?format=json', { signal: ctl.signal }).finally(() => clearTimeout(tm));
       const j = await res.json(); const v = j.Results && j.Results[0];
       if (!v || !v.ModelYear) { rec.lookup = 'notfound'; if (rec === current) renderVehicle(); return; }
       const eng = [v.DisplacementL ? (+v.DisplacementL).toFixed(1) + 'L' : '', v.EngineCylinders ? 'V' + v.EngineCylinders : '', /diesel/i.test(v.FuelTypePrimary || '') ? 'diesel' : ''].filter(Boolean).join(' ');
+      rec.lookup = null; rec.lookupTries = 0;
       rec.decoded = { year: v.ModelYear, make: v.Make, model: v.Model, trim: v.Trim || v.Series || '', engine: eng, drive: v.DriveType || '',
         gears: +v.TransmissionSpeeds || null, trans: v.TransmissionStyle || '', body: v.BodyClass || '', cab: v.BodyCabType || '', series: v.Series || '',
         cyl: +v.EngineCylinders || null, turbo: v.Turbo || '',
@@ -523,8 +544,12 @@
         if (rec === current && picked()) renderScan();
         updateHist(rec);
       } catch (e) {}
-    } catch (e) { /* offline or NHTSA down: retried when signal comes back */
-      if (!rec.decoded) { rec.lookup = 'waiting'; if (rec === current) renderVehicle(); }
+    } catch (e) { /* offline or NHTSA slow or down: retried shortly, and when signal comes back */
+      if (!rec.decoded || rec.decoded.local) {
+        rec.lookup = 'waiting'; if (rec === current) renderVehicle();
+        rec.lookupTries = (rec.lookupTries || 0) + 1;
+        if (rec.lookupTries <= 8) setTimeout(() => { if (rec === current && (!rec.decoded || rec.decoded.local)) decodeVin(rec); }, Math.min(120, 10 * 2 ** (rec.lookupTries - 1)) * 1000);
+      }
     }
   }
 
@@ -975,7 +1000,7 @@
     retrying = true;
     try {
       for (const rec of store.get(LS.hist, [])) {
-        if (rec.vin && rec.vin.length === 17 && !rec.demo && (!rec.decoded || !rec.recalls)) await decodeVin(current && current.id === rec.id ? current : rec);
+        if (rec.vin && rec.vin.length === 17 && !rec.demo && (!rec.decoded || rec.decoded.local || !rec.recalls)) await decodeVin(current && current.id === rec.id ? current : rec);
       }
     } finally { retrying = false; renderHist(); }
   }

@@ -126,6 +126,14 @@ body.compact .verdict .kpi { font-size: 22px; }
 body.compact .spark { display: none; }
 body.compact #callPrice .f { margin-top: 10px; }
 body.compact #idleIntro { margin-bottom: 8px; }
+/* Scanner card once connected and a vehicle is read: one line (message + Disconnect); help and log stay folded */
+#connectCard.slim { padding: 8px 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#connectCard.slim h2, #connectCard.slim #scannerLinks, #connectCard.slim #helpBox { display: none; }
+#connectCard.slim #connectMsg { margin: 0 !important; flex: 1; }
+#connectCard.slim .row { margin: 0; }
+#connectCard.slim #disconnectBtn { min-height: 36px; padding: 4px 12px; }
+#connectCard.slim #logBox { margin: 0; flex-basis: 100%; }
+#connectCard.slim #logBox summary { min-height: 28px; padding: 0; font-size: 14px; color: var(--muted); }
 body.compact #callCard { order: -1; }
 body.compact .card.done #idleIntro, body.compact .card.done #driveHow { display: none; }
 body.compact .card.done #idleBtn, body.compact .card.done #driveBtn { background: none; color: var(--fg); border: 0; min-height: 36px; padding: 0; text-decoration: underline; font-weight: 700; width: auto; }
