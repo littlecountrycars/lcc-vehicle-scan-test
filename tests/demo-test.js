@@ -138,6 +138,8 @@ async function runMode(browser, base, mode) {
   if (mode === 'auction' || mode === 'trade') {
     const h = await page.evaluate(() => document.documentElement.scrollHeight);
     ok(true, 'page length after the drive: ' + h + ' px (' + (h / 900).toFixed(1) + ' phone screens)');
+    const parts = await page.evaluate(() => [...document.querySelectorAll('header, main > section')].filter((e) => e.offsetHeight).map((e) => (e.id || e.tagName) + ' ' + e.offsetHeight).join(', '));
+    console.log('       parts: ' + parts);
     if (mode === 'auction') ok(h < 2700, 'Auction (compact) fits in under 3 phone screens after the drive');
   }
   ok((await page.$$('#hist li')).length >= 1, 'saved in recent list');
