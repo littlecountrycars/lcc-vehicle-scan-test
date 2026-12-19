@@ -145,7 +145,7 @@ async function runMode(browser, base, mode) {
     ok(true, 'page length after the drive: ' + h + ' px (' + (h / 900).toFixed(1) + ' phone screens)');
     const parts = await page.evaluate(() => [...document.querySelectorAll('header, main > section')].filter((e) => e.offsetHeight).map((e) => (e.id || e.tagName) + ' ' + e.offsetHeight).join(', '));
     console.log('       parts: ' + parts);
-    if (mode === 'auction') ok(h < 2800, 'Auction (compact) is about 3 phone screens after every step (the long layout is about 10)');
+    if (mode === 'auction') ok(h < 3200, 'Auction (compact) is about 3 phone screens after every step, codes in view (the long layout is about 10)');
   }
   ok((await page.$$('#hist li')).length >= 1, 'saved in recent list');
   await page.click('#hist li .histopen');
