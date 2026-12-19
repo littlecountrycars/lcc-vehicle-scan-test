@@ -63,6 +63,11 @@ async function runMode(browser, base, mode) {
   await page.waitForSelector('#resultCard:not(.hidden)');
   ok(!/Vehicle Scan/.test(await page.textContent('#modeTitle')), 'opens in ' + mode + ': ' + await page.textContent('#modeTitle'));
   ok(await page.isVisible('#vehLine') && (await page.textContent('#vehLine')).length > 3, 'vehicle line at the top: ' + await page.textContent('#vehLine'));
+  if (mode === 'auction' || mode === 'trade') {
+    const fnd = await page.textContent('#findings');
+    if (mode === 'auction') ok(/1 background code not shown/.test(fnd) && !/P0420 \u2014/.test(fnd) && /P0303/.test(fnd), 'Auction lists only codes lighting the check engine light (pending P0420 counted, not listed)');
+    else ok(/P0420 \u2014/.test(fnd), 'Trade still lists every code (pending P0420)');
+  }
   if (mode === 'checkin' || mode === 'codes') ok((await page.inputValue('#stock')).length === 6, 'Stock # = last 6 of VIN: ' + await page.inputValue('#stock'));
   else ok((await page.inputValue('#stock')) === '', 'lane/deal # left for the user');
 
@@ -231,6 +236,7 @@ async function testCopy(browser, base) {
   await new Promise((r) => server.listen(0, r));
   const base = 'http://localhost:' + server.address().port + '/';
   failed += require('./deep-checks-test.js')();
+  failed += require('./cel-codes-test.js')();
   const browser = await chromium.launch();
   try {
     await migration(browser, base);

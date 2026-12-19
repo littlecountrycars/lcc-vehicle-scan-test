@@ -45,6 +45,10 @@
 
   // Big status bar at the bottom of the screen for each step (key on, start it, idling, ready for the lane drive)
   stages: true,
+  // Engine codes: list only the ones turning on the check engine light (Jonathan, Dec 18: "I don't really want to
+  // know about codes that are stored but won't throw a check engine light"). Others are only counted in one line.
+  // Walk away rules (camshaft, transmission codes) still look at every code. Set false to list them all again.
+  engineCodesMilOnly: true,
   // Deep checks (modes/deep-checks.js): misfire cause, 6- or 10-speed, timing chain, 10-speed shifts.
   deepChecks: true,
   checksName: 'Auction checks',

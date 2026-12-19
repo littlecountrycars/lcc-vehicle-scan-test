@@ -1078,15 +1078,31 @@
 
   /* ---------- Turn readings into a plain-words verdict ---------- */
 
-  function assess(r, enteredMiles) {
+  /* opts.milOnly (a mode's engineCodesMilOnly): list only the engine codes that are turning on the check engine
+     light. Permanent codes (Mode 0A) are kept only for codes that lit the light, so with the light on, a stored
+     code that is also permanent is one of the light's; if the truck has no permanent list, every stored code shows.
+     Pending codes and stored codes not lighting it are left out of the list (and the estimate) and only counted.
+     Permanent codes with the light off still show: the light was on and someone cleared it. */
+  function assess(r, enteredMiles, opts = {}) {
     const F = [];
     const add = (level, title, detail, code) => F.push({ level, title, detail: detail || '', code });
     const s = r.status;
+    const stored = r.stored || [], pending = r.pending || [], perm = r.permanent || [];
+    let showStored = stored, showPending = pending.filter((c) => !stored.includes(c)), hidden = [];
+    if (opts.milOnly) {
+      showStored = !(s && s.mil) ? [] : perm.length ? stored.filter((c) => perm.includes(c)) : stored;
+      if (s && s.mil && !showStored.length) showStored = stored;   // light on but no match: can't tell, list them
+      // Transmission codes (P07xx/P08xx) aren't engine codes: always listed
+      showStored = [...new Set([...showStored, ...stored.filter((c) => /^P0[78]/.test(c))])];
+      showPending = pending.filter((c) => /^P0[78]/.test(c) && !showStored.includes(c));
+      hidden = [...new Set([...stored, ...pending])].filter((c) => !showStored.includes(c) && !showPending.includes(c) && !perm.includes(c));
+    }
 
     if (s && s.mil) add('problem', 'Check engine light is ON', 'The truck’s computer has turned on the light' + (r.milDistanceMi ? ' and it has been on for ' + r.milDistanceMi.toLocaleString() + ' mi.' : '.'));
-    for (const c of r.stored || []) add(codeSeverity(c), c + ' — ' + describeCode(c), 'Stored code (confirmed fault).', c);
-    for (const c of r.pending || []) if (!(r.stored || []).includes(c)) add('watch', c + ' — ' + describeCode(c), 'Pending code: seen once, may turn the light on if it happens again.', c);
-    for (const c of r.permanent || []) if (!(r.stored || []).includes(c)) add('watch', c + ' — ' + describeCode(c), 'Permanent code: the fault was cleared but the truck hasn’t proven it’s fixed yet.', c);
+    for (const c of showStored) add(codeSeverity(c), c + ' — ' + describeCode(c), opts.milOnly ? 'Turning on the check engine light.' : 'Stored code (confirmed fault).', c);
+    for (const c of showPending) add('watch', c + ' — ' + describeCode(c), 'Pending code: seen once, may turn the light on if it happens again.', c);
+    for (const c of perm) if (!showStored.includes(c) && !(!opts.milOnly && stored.includes(c))) add('watch', c + ' — ' + describeCode(c), 'Permanent code: the fault was cleared but the truck hasn’t proven it’s fixed yet.', c);
+    if (hidden.length) add('good', hidden.length + ' background code' + (hidden.length > 1 ? 's' : '') + ' not shown', 'Stored or pending, but not turning on the check engine light: ' + hidden.join(', ') + '.');
 
     const incomplete = s ? s.monitors.filter((m) => !m.complete) : [];
     const recent = (r.distSinceClearMi != null && r.distSinceClearMi < 60) || (r.warmupsSinceClear != null && r.warmupsSinceClear < 5);
@@ -1119,7 +1135,7 @@
     }
     if (!r.vin) add('watch', 'VIN not readable from the computer', 'Normal on some older trucks. Type it in from the door jamb.');
     else if (!r.vinValid) add('watch', 'VIN check digit doesn’t match', 'Compare the computer VIN to the door jamb and title.');
-    if (s && !s.mil && !(r.stored || []).length && !(r.pending || []).length && !recent) add('good', 'No trouble codes', 'No stored or pending codes.');
+    if (s && !s.mil && !showStored.length && !showPending.length && !recent) add('good', opts.milOnly ? 'No codes turning on the check engine light' : 'No trouble codes', opts.milOnly ? 'Light is off.' : 'No stored or pending codes.');
 
     const order = { problem: 0, watch: 1, good: 2 };
     F.sort((a, b) => order[a.level] - order[b.level]);
