@@ -154,6 +154,11 @@
     if (rec.decoded && rec.decoded.make) return rec.decoded.make;
     return /^(1F|2F|3F|NM0|MAJ|5LM|1LN|2LM|3LN)/.test(rec.vin || '') ? 'Ford' : '';
   }
+  // A fold's summary line with a count after it: "Recon lines (3 lines)"
+  function foldCount(id, label, n) {
+    const sm = $(id) && $(id).querySelector('summary'); if (!sm) return;
+    sm.textContent = label + ' '; const sp = document.createElement('span'); sp.className = 'n'; sp.textContent = '(' + n + ')'; sm.appendChild(sp);
+  }
   function codesOf(rec) { return rec.assessment.findings.filter((f) => f.code).map((f) => f.code); }
   // Engine codes listed for this record (a mode with engineCodesMilOnly lists only the ones lighting the light)
   function shownCodes(rec) { return new Set(codesOf(rec)).size; }
@@ -178,6 +183,7 @@
     show($('rescanBtn'), !!transport && !busy);
     $('rescanBtn').textContent = has ? 'Read again' : 'Read vehicle';
     show($('pickCard'), has && (!on || pickOpen));
+    show($('connectCard'), !(on && M.compact && transport));   // compact: the pill at the top shows the scanner
     ['callCard', 'resultCard', 'idleCard', 'driveCard', 'sendCard'].forEach((id) => { if (!on) show($(id), false); });
     if (on) {
       show($('resultCard'));
@@ -217,6 +223,12 @@
       $('mathNote').textContent = M.resultName + ' = ' + M.priceLabel.toLowerCase() + ' − ' + M.estimateName.toLowerCase() + ' − ' + $('profitLabel').textContent.toLowerCase() + ' − ' + M.feesName.toLowerCase() + '.';
     }
     show($('scoutBtn'), !!M.scout); show($('scoutCallBtn'), !!M.scout);
+    // Compact modes (Auction): detail folds start closed, and the sale price sits in the call card at the top
+    const tight = !!M.compact && picked();
+    document.body.classList.toggle('compact', tight);
+    ['vehMore', 'healthMore', 'idleMore', 'driveHow', 'driveMore', 'estMore', 'bidMore', 'notesMore'].forEach((id) => { $(id).open = !tight; });
+    $('crankMore').open = !tight || !!(current && current.scan && !current.scan.engineRunning && !current.idleAssessment);
+    (tight && isBid() ? $('callPrice') : $('priceSlot')).appendChild($('priceField'));
     $('phoneNote').textContent = 'Every ' + M.record + ' is saved on this phone under Recent ' + M.records + '. Nothing is sent anywhere unless you share it.';
     $('keepLabel').textContent = 'Keep ' + M.records + ' on this phone' + (picked() ? '' : ' (' + M.label + ')');
     $('clearHist').textContent = picked() ? 'Clear saved ' + M.records : 'Clear all saved';
@@ -459,6 +471,8 @@
     const codes = shownCodes(current);
     renderVerdict($('verdict'), a.overall, codes ? codes + ' trouble code' + (codes > 1 ? 's' : '') + ' found' : M.engineCodesMilOnly ? 'No codes lighting the check engine light' : 'No trouble codes stored');
     renderFindings($('findings'), a.findings);
+    const look = a.findings.filter((f) => f.level !== 'good').length;
+    foldCount('healthMore', 'Codes, readings and self-tests', look ? look + ' to look at' : 'all fine');
     const dl = $('readings'); dl.textContent = '';
     const add = (k, v, wide) => { if (v == null || v === '') return; const d = document.createElement('div'); if (wide) d.className = 'wide';
       const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; d.append(dt, dd); dl.appendChild(d); };
@@ -526,6 +540,9 @@
   }
   // What the bar says when nothing is running, from what's been done so far
   function stageNow() {
+    // Compact: a step that's done shrinks to its result, with a small button to run it again
+    $('idleCard').classList.toggle('done', !!(current && current.idleAssessment));
+    $('driveCard').classList.toggle('done', !!(current && current.driveAssessment));
     if (!current || !M.stages || !picked()) { stage(null); return; }
     if (busy) return;
     const running = current.scan && current.scan.engineRunning;
@@ -540,11 +557,24 @@
     const on = !!(M.checks && current && picked());
     show(box, on); if (!on) return;
     const ev = M.checks.evaluate(current), ul = $('checksList'); ul.textContent = '';
-    for (const it of ev.items) {
+    // Compact: what needs a look (or a question) first; the fine ones fold into "More checks"; details on tap
+    const tight = !!M.compact, lead = tight ? ev.items.filter((it) => it.ask || /problem|watch/.test(it.level) || it.big) : ev.items;
+    const rest = tight ? ev.items.filter((it) => !lead.includes(it)) : [];
+    let restUl = null;
+    if (rest.length) {
+      const fd = document.createElement('details'); fd.className = 'fold';
+      const sm = document.createElement('summary'); sm.textContent = 'More checks '; const n = document.createElement('span'); n.className = 'n'; n.textContent = '(' + rest.length + ', fine)'; sm.appendChild(n);
+      restUl = document.createElement('ul'); restUl.className = 'findings'; fd.append(sm, restUl);
+      const holder = document.createElement('li'); holder.className = 'foldrow'; holder.appendChild(fd); ul._rest = holder;
+    }
+    for (const it of [...lead, ...rest]) {
       const li = document.createElement('li'); li.className = it.level + (it.big ? ' big' : '');
       const d = document.createElement('div');
       const b = document.createElement('b'); b.textContent = it.title; d.appendChild(b);
-      if (it.detail) { const sp = document.createElement('span'); sp.textContent = it.detail; d.appendChild(sp); }
+      if (it.detail) {
+        const sp = document.createElement('span'); sp.textContent = it.detail; d.appendChild(sp);
+        if (tight) { sp.className = 'cd'; const w = document.createElement('button'); w.type = 'button'; w.className = 'why'; w.textContent = 'Why'; w.onclick = () => li.classList.toggle('showd'); b.after(w); }
+      }
       if (it.ask) {
         const row = document.createElement('div'); row.className = 'row'; row.style.marginTop = '8px';
         const cur = (current.answers || {})[it.id];
@@ -555,8 +585,9 @@
         }
         d.appendChild(row);
       }
-      li.appendChild(d); ul.appendChild(li);
+      li.appendChild(d); (rest.includes(it) ? restUl : ul).appendChild(li);
     }
+    if (ul._rest) { ul.appendChild(ul._rest); ul._rest = null; }
   }
 
   /* ---------- battery, idle ---------- */
@@ -613,8 +644,9 @@
       const a = OBD.assessIdle(r, { codes: [...(current.scan.stored || []), ...(current.scan.pending || [])] });
       current.idle = r; current.idleAssessment = a;
       renderVerdict($('idleVerdict'), a.overall, a.stats ? 'Average idle ' + a.stats.mean + ' RPM over ' + a.stats.samples + ' readings' : '');
-      renderFindings($('idleFindings'), a.findings);
+      renderFindings($('idleFindings'), a.findings); foldCount('idleMore', 'What the idle found', a.findings.length + (a.findings.length === 1 ? ' item' : ' items'));
       show($('idleResult'));
+      if (M.compact) { show($('idleLive'), false); $('crankMore').open = false; }   // compact: just the result once it's done
       after();
     } catch (e) {
       err($('scanErr'), 'Idle check stopped: ' + ((e && e.message) || 'unknown error'));
@@ -649,7 +681,7 @@
       { lane: !!M.lane, gears: M.checks ? M.checks.gears(current) : current.decoded && current.decoded.gears, felt: current.driveFelt });
     current.drive = { start: r.start, end: r.end, stats: a.stats, lane: !!M.lane, felt: current.driveFelt || null, rate: r.rate }; current.driveAssessment = a;
     renderVerdict($('driveVerdict'), a.overall, a.stats ? a.stats.minutes + ' min, ' + a.stats.miles + ' mi, top ' + a.stats.maxMph + ' mph' : '');
-    renderFindings($('driveFindings'), a.findings); show($('driveResult'));
+    renderFindings($('driveFindings'), a.findings); show($('driveResult')); foldCount('driveMore', 'What the drive found', a.findings.length + (a.findings.length === 1 ? ' item' : ' items'));
     const flare = a.findings.some((f) => f.flare);
     show($('feltBox'), flare);
     $('feltYes').className = 'btn' + (current.driveFelt === 'yes' ? ' dark' : ''); $('feltNo').className = 'btn' + (current.driveFelt === 'no' ? ' dark' : '');
@@ -737,6 +769,7 @@
       x.onclick = () => { if (!l.manual) est.removed.push(l.id); est.lines = est.lines.filter((y) => y !== l); renderEstimate(); saveHist(); };
       li.append(lab, inp, x); ul.appendChild(li);
     }
+    foldCount('estMore', 'Recon lines', est.lines.length + (est.lines.length === 1 ? ' line' : ' lines'));
     totals();
   }
   function estTotal(rec) { return ((rec && rec.estimate && rec.estimate.lines) || []).reduce((s, l) => s + (+l.amount || 0), 0); }
@@ -834,7 +867,18 @@
     $('callWho').textContent = [current.decoded ? current.decoded.label : (current.vin || ''), current.stock ? M.stockShort + ' ' + current.stock : ''].filter(Boolean).join(' \u00b7 ');
     $('callWhy').textContent = c.why + ' Checked: ' + c.checked.join(', ') + (c.driveDone ? '.' : '. ' + M.driveName + ' not done yet.') + (c.level === 'problem' && M.problemNote ? ' ' + M.problemNote : '');
     const ul = $('flags'); ul.textContent = '';
-    for (const f of c.flags) { const li = document.createElement('li'); li.className = f.sev; li.textContent = f.title; if (f.detail) { const sp = document.createElement('span'); sp.textContent = f.detail; li.appendChild(sp); } ul.appendChild(li); }
+    // Compact: the reasons as one line each (tap for the detail), hard ones first, three shown and a "more" for the rest
+    const tight = !!M.compact, fl = tight ? [...c.flags].sort((a, b) => (a.sev === 'hard' ? 0 : 1) - (b.sev === 'hard' ? 0 : 1)) : c.flags;
+    fl.forEach((f, i) => {
+      const li = document.createElement('li'); li.className = f.sev + (tight && i >= 3 ? ' extra' : ''); li.textContent = f.title;
+      if (f.detail) { const sp = document.createElement('span'); sp.textContent = f.detail; li.appendChild(sp); if (tight) li.onclick = () => li.classList.toggle('showd'); }
+      ul.appendChild(li);
+    });
+    if (tight && fl.length > 3) {
+      const li = document.createElement('li'); li.className = 'morerow';
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'why'; b.textContent = '+ ' + (fl.length - 3) + ' more reason' + (fl.length - 3 > 1 ? 's' : '');
+      b.onclick = () => { ul.classList.add('all'); li.remove(); }; li.appendChild(b); ul.appendChild(li);
+    }
     show($('callBid'), !!c.mb);
     show($('scoutCallBtn'), !!M.scout && !c.mb);
     if (c.mb) $('callBidAmt').textContent = c.mb.bid > 0 ? money(c.mb.bid) : 'None';

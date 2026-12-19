@@ -80,10 +80,16 @@ async function runMode(browser, base, mode) {
   if (mode === 'auction' || mode === 'trade') {
     ok(await page.isVisible('#callCard'), 'the call shown right after picking');
     ok(/15-second/.test(await page.textContent('#idleBtn')), 'quick 15-second idle check');
+    if (mode === 'auction') {
+      ok(!(await page.isVisible('#connectCard')) && !(await page.isVisible('#findings')) && await page.isVisible('#salePrice'), 'compact: scanner card and code list folded away, sale price in the call card');
+      ok(await page.isVisible('#healthMore summary'), 'compact: codes and readings one tap away: ' + await page.textContent('#healthMore summary'));
+    } else ok(await page.isVisible('#findings'), 'Trade: long layout unchanged (codes listed open)');
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, mode + '-1-picked.png') });
     await page.click('#idleBtn');
     await page.waitForSelector('#idleResult:not(.hidden)', { timeout: 60000 });
     ok(/Active misfire on cylinder 3/.test(await page.textContent('#idleFindings')), 'active misfire found on the demo truck, cylinder 3');
     ok(!(await page.$$eval('#flags li.hard', (l) => l.some((x) => /misfire/i.test(x.textContent)))), 'a misfire is not a hard red flag (not a ' + (mode === 'trade' ? 'Wholesale only' : 'Walk away') + ' by itself)');
+    if (SHOTS) { await page.locator('#idleCard').scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(SHOTS, mode + '-2-idle.png') }); }
     if (mode === 'auction') {
       ok(await page.isVisible('#stageBar') && /Ready for lane drive/i.test(await page.textContent('#stageText')), 'big status at the bottom after the idle: ' + await page.textContent('#stageText'));
       ok(await page.isVisible('#checksBox'), 'Auction checks card shown');
@@ -102,6 +108,7 @@ async function runMode(browser, base, mode) {
   }
   ok((await page.textContent('#estTotal')) !== '', 'estimate total ' + await page.textContent('#estTotal'));
   if (mode === 'auction') {
+    if (SHOTS) { await page.evaluate(() => window.scrollTo(0, 0)); await page.screenshot({ path: path.join(SHOTS, mode + '-3-done.png') }); }
     const checks = await page.textContent('#checksList');
     ok(/cylinder 3/.test(checks), 'Auction checks name the misfiring cylinder: ' + ((checks.match(/[^.]*cylinder 3[^.(]*/) || [''])[0]).trim());
     ok(!/Suspected dead cylinder/.test(checks), 'demo misfire (worse under load) is not called a dead cylinder');
@@ -128,6 +135,13 @@ async function runMode(browser, base, mode) {
     } else ok(!(await page.isVisible('#custBtn')), 'no customer copy button');
   }
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, mode + '.png'), fullPage: true });
+  if (mode === 'auction' || mode === 'trade') {
+    const h = await page.evaluate(() => document.documentElement.scrollHeight);
+    ok(true, 'page length after the drive: ' + h + ' px (' + (h / 900).toFixed(1) + ' phone screens)');
+    const parts = await page.evaluate(() => [...document.querySelectorAll('header, main > section')].filter((e) => e.offsetHeight).map((e) => (e.id || e.tagName) + ' ' + e.offsetHeight).join(', '));
+    console.log('       parts: ' + parts);
+    if (mode === 'auction') ok(h < 2800, 'Auction (compact) is about 3 phone screens after every step (the long layout is about 10)');
+  }
   ok((await page.$$('#hist li')).length >= 1, 'saved in recent list');
   await page.click('#hist li .histopen');
   await page.waitForSelector('#sumDlg[open]');
