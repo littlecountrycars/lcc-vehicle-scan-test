@@ -48,6 +48,11 @@
   // One phone screen per step (Jonathan, Dec 19: "way too long, lots of scrolling"): the call and sale price on top,
   // codes, readings, recon lines, notes and the bid math fold behind taps. Set false for the long layout.
   compact: true,
+  // The idle check starts by itself once the engine runs in park, and the lane drive once the truck rolls; the drive
+  // ends by itself when it stops (Jonathan, Dec 19: 20-30 trucks in a short time). The buttons stay for reruns.
+  autoSteps: true,
+  // No parts-store links (AutoZone, Advance, Snap-on): those are for Check-In, where Dylan orders parts
+  partsLinks: false,
   // Engine codes: list only the ones turning on the check engine light (Jonathan, Dec 18: "I don't really want to
   // know about codes that are stored but won't throw a check engine light"). Others are only counted in one line.
   // Walk away rules (camshaft, transmission codes) still look at every code. Set false to list them all again.

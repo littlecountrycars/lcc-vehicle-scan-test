@@ -135,6 +135,14 @@ body.compact #idleIntro { margin-bottom: 8px; }
 #connectCard.slim #logBox { margin: 0; flex-basis: 100%; }
 #connectCard.slim #logBox summary { min-height: 28px; padding: 0; font-size: 14px; color: var(--muted); }
 body.compact #callCard { order: -1; }
+/* Compact findings: one line each (code, what it is, rough cost); tap for the detail */
+ul.findings li.tight { cursor: pointer; padding: 8px 12px; }
+ul.findings li.tight b { display: flex; justify-content: space-between; gap: 8px; font-size: 15px; }
+ul.findings li.tight b em.cost { font-style: normal; font-weight: 700; color: var(--muted); white-space: nowrap; }
+ul.findings li.tight span, ul.findings li.tight .fix { display: none; }
+ul.findings li.tight.showd span, ul.findings li.tight.showd .fix { display: block; }
+body.compact .verdict { padding: 8px 12px; } body.compact .verdict .kpi { font-size: 18px; }
+.earlier { margin-top: 12px; display: grid; gap: 4px; justify-items: start; }
 body.compact .card.done #idleIntro, body.compact .card.done #driveHow { display: none; }
 body.compact .card.done #idleBtn, body.compact .card.done #driveBtn { background: none; color: var(--fg); border: 0; min-height: 36px; padding: 0; text-decoration: underline; font-weight: 700; width: auto; }
 body.compact #idleCard.done #idleResult, body.compact #driveCard.done #driveResult { margin-top: 4px; }
@@ -366,6 +374,7 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
   <section id="resultCard" class="card hidden">
     <h2>Health</h2>
     <div id="verdict" class="verdict"></div>
+    <ul id="codeLines" class="findings hidden" style="margin:8px 0"></ul>
     <details id="healthMore" class="fold" open><summary>Codes, readings and self-tests</summary>
     <ul id="findings" class="findings"></ul>
     <dl id="readings" class="readings"></dl>
