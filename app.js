@@ -109,10 +109,17 @@
   function err(box, msg) { box.textContent = msg; show(box, !!msg); }
   function renderFindings(ul, findings) {
     ul.textContent = '';
+    const tight = !!(M.compact && picked());
     for (const f of findings) {
-      const li = document.createElement('li'); li.className = f.level;
+      const li = document.createElement('li'); li.className = f.level + (tight ? ' tight' : '');
       const d = document.createElement('div');
       const b = document.createElement('b'); b.textContent = f.title; d.appendChild(b);
+      // Compact: one line (code, what it is, rough repair cost); tap it for the detail
+      if (tight) {
+        const fx = f.code ? OBD.fixFor(f.code) : f.moduleCode ? OBD.moduleFix(f.module) : null;
+        if (fx && fx.range && fx.range[1] > 0 && f.level !== 'good') { const c = document.createElement('em'); c.className = 'cost'; c.textContent = money(fx.range[0]) + '\u2013' + money(fx.range[1]); b.appendChild(c); }
+        li.onclick = () => li.classList.toggle('showd');
+      }
       if (f.detail) { const s = document.createElement('span'); s.textContent = f.detail; d.appendChild(s); }
       if (f.code) d.appendChild(fixBlock(f.code));
       else if (f.moduleCode) d.appendChild(fixBlock(f.moduleCode, f.module));
@@ -143,7 +150,7 @@
     const box = document.createElement('div'); box.className = 'fix';
     const p = document.createElement('p'); p.textContent = 'Likely fix: ' + fx.fix; box.appendChild(p);
     if (fx.tierWord) { const t = document.createElement('p'); t.className = 'tier t' + fx.tier.length; t.textContent = fx.tier + '  ' + fx.tierWord; box.appendChild(t); }
-    partsRows(box, fx.parts);
+    if (M.partsLinks !== false) partsRows(box, fx.parts);   // Auction: no parts-store links (that's Check-In's job)
     return box;
   }
   function partsBlock(parts) { const box = document.createElement('div'); box.className = 'fix'; partsRows(box, parts); return box; }
@@ -184,6 +191,7 @@
     $('rescanBtn').textContent = has ? 'Read again' : 'Read vehicle';
     show($('pickCard'), has && (!on || pickOpen));
     show($('connectCard'), !(on && M.compact && transport));   // compact: the pill at the top shows the scanner
+    $('connectCard').classList.toggle('slim', !!transport && has);   // connected and a vehicle read: one line
     ['callCard', 'resultCard', 'idleCard', 'driveCard', 'sendCard'].forEach((id) => { if (!on) show($(id), false); });
     if (on) {
       show($('resultCard'));
@@ -420,9 +428,12 @@
         miles ? 'Miles read from the truck’s computer. If the dash is different, type the dash number.' : 'This vehicle doesn’t report mileage. Type it from the dash.'
       ].filter(Boolean).join(' ');
       show($('autoNote'));
+      if (!current.decoded && !current.demo) current.decoded = vinBasics(current.vin);   // year (and F-150 engine) from the VIN itself, until the lookup answers
       renderVehicle(); renderPick();
       decodeVin(current);
-      if (autoPick && MODES[autoPick]) pick(autoPick);
+      // Open in the mode from the link, or else the one used last time (change it from the title at the top)
+      const go = autoPick || (MODES[store.get(LS.mode, '')] ? store.get(LS.mode, '') : null);
+      if (go) pick(go);
       return true;
     } catch (e) {
       const msg = e && e.message === 'NO_ECU'
@@ -444,6 +455,7 @@
     const add = (k, v, wide) => { if (v == null || v === '') return; const x = document.createElement('div'); if (wide) x.className = 'wide';
       const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; x.append(dt, dd); dl.appendChild(x); };
     const ck = M.checks && picked() ? M.checks.evaluate(current) : null, tr = ck && ck.trans;
+    if (d && d.local) add('VIN lookup', (current.lookup === 'waiting' || !navigator.onLine ? 'Waiting for signal' : 'Looking up\u2026') + '. Year' + (d.engine ? ' and engine' : '') + ' read from the VIN.', true);
     if (d) { add('Engine', d.engine); add('Drive', d.drive);
       if (tr) { if (tr.gears) add('Transmission', tr.gears + '-speed' + (tr.show ? '' : ' automatic')); else if (tr.show) add('Transmission', '6- or 10-speed? ' + M.driveName + ' tells'); }
       else if (d.gears) add('Transmission', d.gears + '-speed' + (d.trans ? ' ' + d.trans.toLowerCase() : ''));
@@ -470,9 +482,14 @@
     const r = current.scan, a = current.assessment;
     const codes = shownCodes(current);
     renderVerdict($('verdict'), a.overall, codes ? codes + ' trouble code' + (codes > 1 ? 's' : '') + ' found' : M.engineCodesMilOnly ? 'No codes lighting the check engine light' : 'No trouble codes stored');
-    renderFindings($('findings'), a.findings);
-    const look = a.findings.filter((f) => f.level !== 'good').length;
-    foldCount('healthMore', 'Codes, readings and self-tests', look ? look + ' to look at' : 'all fine');
+    // Compact: the codes that matter stay in view, one line each; everything else folds
+    const tight = !!(M.compact && picked()), isCode = (f) => f.since || ((f.code || /Check engine light/.test(f.title)) && f.level !== 'good');
+    const d = sinceLast(current), all = d ? [{ level: d.added.length ? 'watch' : 'good', title: sinceWords(d), detail: 'Earlier scans are under Recent, in this truck\u2019s summary.', since: true }, ...a.findings] : a.findings;
+    renderFindings($('codeLines'), tight ? all.filter(isCode) : []); show($('codeLines'), tight && all.some(isCode));
+    const rest = tight ? all.filter((f) => !isCode(f)) : all;
+    renderFindings($('findings'), rest);
+    const look = rest.filter((f) => f.level !== 'good').length, bg = rest.find((f) => /background code/.test(f.title));
+    foldCount('healthMore', tight ? 'Readings and self-tests' + (bg ? ', ' + bg.title.replace(/ \(.*/, '') : '') : 'Codes, readings and self-tests', look ? look + ' to look at' : 'all fine');
     const dl = $('readings'); dl.textContent = '';
     const add = (k, v, wide) => { if (v == null || v === '') return; const d = document.createElement('div'); if (wide) d.className = 'wide';
       const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; d.append(dt, dd); dl.appendChild(d); };
@@ -503,13 +520,31 @@
     }
   }
 
+  /* Year from the VIN's 10th character, and on a 2015-2020 F-150 the engine from the 8th, with no signal needed.
+     Marked local: the NHTSA lookup replaces it when it answers. */
+  const VIN_YEAR = 'ABCDEFGHJKLMNPRSTVWXY';   // A = 2010 ... Y = 2030 (I, O, Q, U, Z are never used)
+  const F150_ENGINE = { 8: ['3.5', 'No'], F: ['5.0', 'No'], 5: ['5.0', 'No'], G: ['3.5', 'Yes'], P: ['2.7', 'Yes'], B: ['3.3', 'No'] };   // F = 5.0 through 2017, 5 = 5.0 from 2018
+  function vinBasics(vin) {
+    if (!vin || vin.length !== 17) return null;
+    const i = VIN_YEAR.indexOf(vin[9]); if (i < 0) return null;
+    const year = 2010 + i;
+    const f150 = /^1FT/.test(vin) && vin[5] === '1' && /[CE]/.test(vin[6]) && year >= 2015 && year <= 2020;
+    const en = f150 ? F150_ENGINE[vin[7]] : null;
+    const ok = en && !(en[0] === '3.3' && year < 2018) && !(en[0] === '3.5' && en[1] === 'No' && year > 2017) && !(vin[7] === 'F' && year > 2017) && !(vin[7] === '5' && year < 2018);
+    const engine = ok ? en[0] + 'L ' + (en[0] === '5.0' ? 'V8' : 'V6') + (en[1] === 'Yes' ? ' EcoBoost' : '') : '';
+    return { year: String(year), make: f150 ? 'FORD' : '', model: f150 ? 'F-150' : '', trim: '', engine, drive: vin[6] === 'E' && f150 ? '4WD' : '', gears: null, trans: '', body: '', cab: '', series: '',
+      cyl: ok ? (en[0] === '5.0' ? 8 : 6) : null, turbo: ok ? en[1] : '', local: true, label: [year, f150 ? 'Ford F-150' : '', engine].filter(Boolean).join(' ') };
+  }
   async function decodeVin(rec) {
     if (!rec.vin || rec.vin.length !== 17 || !navigator.onLine) return false;
     try {
-      const res = await fetch('https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/' + rec.vin + '?format=json');
+      // Give up after 10 seconds (a hung request otherwise never ends) and try again shortly
+      const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 10000);
+      const res = await fetch('https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/' + rec.vin + '?format=json', { signal: ctl.signal }).finally(() => clearTimeout(tm));
       const j = await res.json(); const v = j.Results && j.Results[0];
       if (!v || !v.ModelYear) { rec.lookup = 'notfound'; if (rec === current) renderVehicle(); return; }
       const eng = [v.DisplacementL ? (+v.DisplacementL).toFixed(1) + 'L' : '', v.EngineCylinders ? 'V' + v.EngineCylinders : '', /diesel/i.test(v.FuelTypePrimary || '') ? 'diesel' : ''].filter(Boolean).join(' ');
+      rec.lookup = null; rec.lookupTries = 0;
       rec.decoded = { year: v.ModelYear, make: v.Make, model: v.Model, trim: v.Trim || v.Series || '', engine: eng, drive: v.DriveType || '',
         gears: +v.TransmissionSpeeds || null, trans: v.TransmissionStyle || '', body: v.BodyClass || '', cab: v.BodyCabType || '', series: v.Series || '',
         cyl: +v.EngineCylinders || null, turbo: v.Turbo || '',
@@ -523,9 +558,34 @@
         if (rec === current && picked()) renderScan();
         updateHist(rec);
       } catch (e) {}
-    } catch (e) { /* offline or NHTSA down: retried when signal comes back */
-      if (!rec.decoded) { rec.lookup = 'waiting'; if (rec === current) renderVehicle(); }
+    } catch (e) { /* offline or NHTSA slow or down: retried shortly, and when signal comes back */
+      if (!rec.decoded || rec.decoded.local) {
+        rec.lookup = 'waiting'; if (rec === current) renderVehicle();
+        rec.lookupTries = (rec.lookupTries || 0) + 1;
+        if (rec.lookupTries <= 8) setTimeout(() => { if (rec === current && (!rec.decoded || rec.decoded.local)) decodeVin(rec); }, Math.min(120, 10 * 2 ** (rec.lookupTries - 1)) * 1000);
+      }
     }
+  }
+
+  /* ---------- steps that start by themselves (modes with autoSteps) ----------
+     While nothing runs, read speed and RPM every second or so. Engine running and standing still for 3 reads:
+     the idle check starts. Rolling at 5 mph or more: the drive starts, and it ends by itself once the truck has
+     been over 15 mph and then sits stopped for 6 seconds. The buttons stay for a rerun or a manual start. */
+  let watching = false;
+  async function watchSteps() {
+    if (watching || !M.autoSteps) return; watching = true;
+    let still = 0; const rec = current;
+    try {
+      while (elm && current === rec && picked() && M.autoSteps && !(rec.idleAssessment && rec.driveAssessment) && !rec.demo) {
+        await new Promise((r) => setTimeout(r, 1000));
+        if (busy || !elm || current !== rec) { still = 0; continue; }
+        const v = await OBD.liveSpeedRpm(elm);
+        if (busy || current !== rec) continue;
+        if (v.mph != null && v.mph >= 5 && !rec.driveAssessment) { startDrive({ auto: true }); still = 0; continue; }
+        if (v.rpm > 400 && (v.mph == null || v.mph < 1) && !rec.idleAssessment && !rec.driveAssessment) { if (++still >= 3) { still = 0; runIdle(idleSecs()); } }
+        else still = 0;
+      }
+    } finally { watching = false; }
   }
 
   /* ---------- step status bar (modes with stages: true) ----------
@@ -540,6 +600,7 @@
   }
   // What the bar says when nothing is running, from what's been done so far
   function stageNow() {
+    if (M.autoSteps && current && picked() && !busy) setTimeout(watchSteps, 0);
     // Compact: a step that's done shrinks to its result, with a small button to run it again
     $('idleCard').classList.toggle('done', !!(current && current.idleAssessment));
     $('driveCard').classList.toggle('done', !!(current && current.driveAssessment));
@@ -547,9 +608,9 @@
     if (busy) return;
     const running = current.scan && current.scan.engineRunning;
     if (current.driveAssessment) { const c = isBid() ? theCall(current) : null; stage(c ? 'Done: ' + c.word : 'Done', c && c.level === 'good' ? 'ready' : 'wait', c ? c.why : ''); }
-    else if (current.idleAssessment) stage('Ready for ' + M.driveName.toLowerCase(), 'ready', 'Tap Start ' + M.driveName.toLowerCase() + ' before you roll.');
-    else if (current.crankAssessment || running) stage('Engine running: run the idle check', 'act', 'In park, foot off the gas, A/C off.');
-    else stage('Key on, engine off', 'act', 'Tap Start cranking test, then start the truck.');
+    else if (current.idleAssessment) stage('Ready for ' + M.driveName.toLowerCase(), 'ready', M.autoSteps ? 'Just drive: it starts recording when you roll.' : 'Tap Start ' + M.driveName.toLowerCase() + ' before you roll.');
+    else if (current.crankAssessment || running) stage(M.autoSteps ? 'In park: idle check starts by itself' : 'Engine running: run the idle check', 'act', 'Foot off the gas, A/C off.');
+    else stage(M.autoSteps ? 'Start the truck' : 'Key on, engine off', 'act', M.autoSteps ? 'The idle check starts by itself once it\u2019s running in park.' : 'Tap Start cranking test, then start the truck.');
   }
   // Checks card (modes with deepChecks): items, some asking a question
   function renderChecks() {
@@ -692,17 +753,22 @@
     after();
   }
   function felt(ans) { if (!current) return; current.driveFelt = ans; assessDriveNow(); }
-  async function startDrive() {
+  async function startDrive(opts) {
     if (!elm || busy || !current) return;
+    let peak = 0, stopAt = 0;   // auto end: over 15 mph, then stopped 6 seconds
     busy = true; setPill(); show($('driveBtn'), false); show($('driveLive')); show($('driveResult'), false);
     let wake = null; try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
     if (current.demo) { OBD.DEMO_TRUCK.demoRunning = true; OBD.DEMO_TRUCK.driveAt = Date.now(); }
     driveAbort = new AbortController();
     const t0 = Date.now(); let miles = 0, last = null;
     try {
-      stage('Driving: hands off the phone', 'wait', 'Firmly from a stop to 35\u201345 mph, then stop. Tap End when stopped.');
+      stage('Driving: hands off the phone', 'wait', 'Firmly from a stop to 35\u201345 mph, then stop.' + (M.autoSteps ? ' It ends by itself when you stop.' : ' Tap End when stopped.'));
       const r = await OBD.driveLog(elm, { signal: driveAbort.signal, supported: current.scan.supported, extras: M.checks && M.checks.driveExtras ? M.checks.driveExtras(current, OBD) : [], onSample: (smp) => {
         if (smp.mph != null) $('mphNow').textContent = Math.round(smp.mph);
+        if (M.autoSteps && smp.mph != null) {
+          peak = Math.max(peak, smp.mph);
+          if (peak >= 15 && smp.mph < 1) { stopAt = stopAt || smp.t; if (smp.t - stopAt > 6000 && driveAbort) driveAbort.abort(); } else stopAt = 0;
+        }
         if (smp.rpm != null) $('driveRpm').textContent = Math.round(smp.rpm);
         if (last && smp.mph != null && last.mph != null) miles += ((smp.mph + last.mph) / 2) * ((smp.t - last.t) / 3600000);
         if (smp.mph != null) last = smp;
@@ -979,7 +1045,7 @@
     retrying = true;
     try {
       for (const rec of store.get(LS.hist, [])) {
-        if (rec.vin && rec.vin.length === 17 && !rec.demo && (!rec.decoded || !rec.recalls)) await decodeVin(current && current.id === rec.id ? current : rec);
+        if (rec.vin && rec.vin.length === 17 && !rec.demo && (!rec.decoded || rec.decoded.local || !rec.recalls)) await decodeVin(current && current.id === rec.id ? current : rec);
       }
     } finally { retrying = false; renderHist(); }
   }
@@ -990,7 +1056,7 @@
     const fx = moduleName ? OBD.moduleFix(moduleName) : OBD.fixFor(code);
     let h = '<br><i>Likely fix:</i> ' + esc(fx.fix);
     if (fx.tierWord) h += '<br><i>Cost:</i> ' + esc(fx.tier + ' ' + fx.tierWord);
-    if (fx.parts.length) h += partsHtml(fx.parts, rec);
+    if (fx.parts.length && modeOf(rec).partsLinks !== false) h += partsHtml(fx.parts, rec);
     return h;
   }
   const li = (f, rec, withFix) => '<li><b>' + TAG[f.level] + ':</b> ' + esc(f.title) + (f.detail ? ' \u2014 ' + esc(f.detail) : '') +
@@ -999,6 +1065,7 @@
   function reportLines(rec, opts) {
     opts = opts || {};
     const m = modeOf(rec), cust = !!opts.customer, L = [];
+    const since = !cust && sinceLast(rec); if (since) L.push('<b>' + esc(sinceWords(since)) + '</b>');
     const a = rec.assessment, s = rec.scan;
     if (m.money === 'bid' && !cust) {
       const call = theCall(rec);
@@ -1274,6 +1341,21 @@
     const now = Date.now();
     return h.filter((r) => (current && r.id === current.id) || now - new Date(r.at).getTime() < per(r.mode || 'checkin').keepDays * 86400000).slice(0, 500);
   }
+  /* Same truck scanned before (same VIN, any mode): the newest earlier scan, and which codes are new or gone */
+  const codeSet = (rec) => new Set(((rec && rec.scan) ? [...(rec.scan.stored || []), ...(rec.scan.pending || []), ...(rec.scan.permanent || [])] : []));
+  function scansOf(rec) { return rec && rec.vin ? store.get(LS.hist, []).filter((x) => x.vin === rec.vin && x.id !== rec.id && !x.demo === !rec.demo).sort((a, b) => (a.at < b.at ? 1 : -1)) : []; }
+  function sinceLast(rec) {
+    const prev = scansOf(rec).find((x) => x.at < rec.at); if (!prev) return null;
+    const now = codeSet(rec), was = codeSet(prev);
+    return { prev, added: [...now].filter((c) => !was.has(c)), gone: [...was].filter((c) => !now.has(c)) };
+  }
+  function sinceWords(d) {
+    if (!d) return '';
+    const bits = [];
+    if (d.added.length) bits.push('new ' + d.added.join(', '));
+    if (d.gone.length) bits.push('gone ' + d.gone.join(', '));
+    return 'Scanned before ' + new Date(d.prev.at).toLocaleDateString() + ': ' + (bits.length ? bits.join('; ') : 'same codes');
+  }
   function saveHist(rec) {
     rec = rec || current; if (!rec || !rec.mode) return;
     const h = store.get(LS.hist, []).filter((x) => x.id !== rec.id);
@@ -1291,7 +1373,14 @@
   // Start screen: every saved scan, newest first. Inside a mode: that mode's only. Tap one for its summary.
   function renderHist() {
     const on = picked();
-    const h = store.get(LS.hist, []).filter((r) => r.mode && (!on || r.mode === M.id));
+    // One row per truck (VIN): the newest scan, with a count and what changed since the one before
+    const seen = new Map();
+    const h = store.get(LS.hist, []).filter((r) => r.mode && (!on || r.mode === M.id)).filter((r) => {
+      if (!r.vin) return true;
+      const k = r.vin + (r.demo ? ':demo' : '');
+      if (seen.has(k)) { seen.get(k).n++; return false; }
+      seen.set(k, { n: 1 }); r._group = seen.get(k); return true;
+    });
     $('histTitle').textContent = on ? 'Recent ' + M.records : 'Recent scans';
     $('keepNote').textContent = on ? 'Kept on this phone for ' + daysWord(per().keepDays) + ', then cleared automatically. Change it in Settings.' : 'Tap one to see its summary. Each kind is kept on this phone for its own number of days.';
     show($('histCard'), h.length > 0);
@@ -1315,7 +1404,9 @@
       if (rec.call) label += ' \u00b7 ' + rec.call.word + (rec.call.bid != null ? ' \u00b7 ' + (rec.call.bid > 0 ? money(rec.call.bid) : 'none') : '');
       const pend = rec.vin && !rec.decoded && !rec.demo ? ' \u00b7 lookup waiting for signal' : '';
       const sent = m.id === 'checkin' ? (rec.sent ? ' \u00b7 sent' : rec.demo ? '' : ' \u00b7 not sent') : '';
-      left.querySelector('span').textContent = (on ? '' : m.label + ' \u00b7 ') + label + ' \u00b7 ' + new Date(rec.at).toLocaleDateString() + (rec.demo ? ' (demo)' : '') + sent + pend;
+      const grp = rec._group && rec._group.n > 1 ? ' \u00b7 ' + rec._group.n + ' scans' + (() => { const d = sinceLast(rec); return d && (d.added.length || d.gone.length) ? ' (' + [d.added.length ? 'new ' + d.added.join(' ') : '', d.gone.length ? 'gone ' + d.gone.join(' ') : ''].filter(Boolean).join(', ') + ')' : ''; })() : '';
+      delete rec._group;
+      left.querySelector('span').textContent = (on ? '' : m.label + ' \u00b7 ') + label + ' \u00b7 ' + new Date(rec.at).toLocaleDateString() + (rec.demo ? ' (demo)' : '') + grp + sent + pend;
       left.onclick = () => openSummary(rec);
       const canSend = m.id === 'checkin' && !rec.sent && !rec.demo;
       act.textContent = canSend ? 'Send' : 'Open';
@@ -1331,6 +1422,13 @@
     $('sumTitle').textContent = vehicleLine(rec) || rec.vin || 'Vehicle';
     $('sumMeta').textContent = m.label + ' · ' + new Date(rec.at).toLocaleString() + (rec.demo ? ' · demo' : '') + (rec.stock ? ' · ' + m.stockLabel + ' ' + rec.stock : '');
     $('sumBody').innerHTML = reportLines(rec);
+    const older = scansOf(rec);
+    if (older.length) {
+      const box = document.createElement('div'); box.className = 'earlier';
+      const p = document.createElement('p'); p.className = 'muted small'; p.textContent = 'Earlier scans of this truck:'; box.appendChild(p);
+      older.slice(0, 6).forEach((o) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn link'; b.textContent = new Date(o.at).toLocaleString() + ' \u00b7 ' + modeOf(o).label + (o.call ? ' \u00b7 ' + o.call.word : ''); b.onclick = () => openSummary(o); box.appendChild(b); });
+      $('sumBody').appendChild(box);
+    }
     $('sumBody').querySelectorAll('a').forEach((a) => { a.target = '_blank'; a.rel = 'noopener'; });
     const mon = $('sumMonday');
     show(mon, !!(rec.sent && rec.sent.url)); if (rec.sent) mon.href = rec.sent.url;

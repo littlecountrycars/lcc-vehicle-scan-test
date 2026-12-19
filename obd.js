@@ -1094,7 +1094,8 @@
       if (s && s.mil && !showStored.length) showStored = stored;   // light on but no match: can't tell, list them
       // Transmission codes (P07xx/P08xx) aren't engine codes: always listed
       showStored = [...new Set([...showStored, ...stored.filter((c) => /^P0[78]/.test(c))])];
-      showPending = pending.filter((c) => /^P0[78]/.test(c) && !showStored.includes(c));
+      // Pending codes stay: they turn the light on if the fault happens again (Jonathan, Dec 19)
+      showPending = pending.filter((c) => !showStored.includes(c));
       hidden = [...new Set([...stored, ...pending])].filter((c) => !showStored.includes(c) && !showPending.includes(c) && !perm.includes(c));
     }
 
@@ -1102,7 +1103,7 @@
     for (const c of showStored) add(codeSeverity(c), c + ' — ' + describeCode(c), opts.milOnly ? 'Turning on the check engine light.' : 'Stored code (confirmed fault).', c);
     for (const c of showPending) add('watch', c + ' — ' + describeCode(c), 'Pending code: seen once, may turn the light on if it happens again.', c);
     for (const c of perm) if (!showStored.includes(c) && !(!opts.milOnly && stored.includes(c))) add('watch', c + ' — ' + describeCode(c), 'Permanent code: the fault was cleared but the truck hasn’t proven it’s fixed yet.', c);
-    if (hidden.length) add('good', hidden.length + ' background code' + (hidden.length > 1 ? 's' : '') + ' not shown', 'Stored or pending, but not turning on the check engine light: ' + hidden.join(', ') + '.');
+    if (hidden.length) add('good', hidden.length + ' background code' + (hidden.length > 1 ? 's' : '') + ' (no check engine light)', 'Stored but not turning on the light: ' + hidden.map((c) => c + ' ' + describeCode(c)).join('; ') + '.');
 
     const incomplete = s ? s.monitors.filter((m) => !m.complete) : [];
     const recent = (r.distSinceClearMi != null && r.distSinceClearMi < 60) || (r.warmupsSinceClear != null && r.warmupsSinceClear < 5);
@@ -1143,9 +1144,15 @@
     return { overall, findings: F };
   }
 
+  // Speed (mph) and RPM right now, for modes that start the idle check and the drive by themselves
+  async function liveSpeedRpm(elm) {
+    const get = async (pid) => { try { return pidData(parseMessages(await elm.send('01' + hex2(pid), 1500), elm.isCan), pid); } catch (e) { return null; } };
+    const sp = await get(0x0d), rp = await get(0x0c);
+    return { mph: sp ? sp[0] * 0.621371 : null, rpm: rp ? ((rp[0] << 8) + rp[1]) / 4 : null };
+  }
   const stockFromVin = (vin) => (vin && vin.length >= 6 ? vin.slice(-6).toUpperCase() : null);
   const OBD = { SerialTransport, BleTransport, DemoTransport, DEMO_TRUCK, Elm, runScan, assess, describeCode, codeSeverity,
-    idleCheck, assessIdle, parseMode06, readMisfires, parseMulti, decodeGear, stockFromVin, fixFor, partLinks, crankTest, assessCrank, TIER_WORD,
+    idleCheck, assessIdle, liveSpeedRpm, parseMode06, readMisfires, parseMulti, decodeGear, stockFromVin, fixFor, partLinks, crankTest, assessCrank, TIER_WORD,
     freezeFrame, describeFreeze, moduleScan, assessModules, moduleFix, makeFamily, driveLog, afterDrive, assessDrive,
     parseMessages, parseDtcs, parseVin, parseMonitors, parseSupport, vinCheckOk, decodeDtc, cleanLines };
   if (typeof module !== 'undefined' && module.exports) module.exports = OBD; else root.OBD = OBD;

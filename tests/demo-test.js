@@ -56,6 +56,7 @@ async function runMode(browser, base, mode) {
   ok(true, 'vehicle read by itself after connecting');
   ok(/1FTEW1EP4JFD00042/.test(await page.textContent('#vehFacts')), 'VIN shown in the vehicle card');
   ok((await page.inputValue('#miles')) !== '', 'miles filled from the truck');
+  ok(await page.$eval('#connectCard', (e) => e.classList.contains('slim')), 'scanner card shrinks to one line once the vehicle is read');
   if (!viaLink) {
     ok((await page.$$('#pickList button')).length === 4, 'four options: Read codes, Check-In, Auction, Trade');
     await page.click('#pick-' + mode);
@@ -65,8 +66,12 @@ async function runMode(browser, base, mode) {
   ok(await page.isVisible('#vehLine') && (await page.textContent('#vehLine')).length > 3, 'vehicle line at the top: ' + await page.textContent('#vehLine'));
   if (mode === 'auction' || mode === 'trade') {
     const fnd = await page.textContent('#findings');
-    if (mode === 'auction') ok(/1 background code not shown/.test(fnd) && !/P0420 \u2014/.test(fnd) && /P0303/.test(fnd), 'Auction lists only codes lighting the check engine light (pending P0420 counted, not listed)');
-    else ok(/P0420 \u2014/.test(fnd), 'Trade still lists every code (pending P0420)');
+    if (mode === 'auction') {
+      const lines = await page.textContent('#codeLines');
+      ok(await page.isVisible('#codeLines') && /P0303/.test(lines) && /P0420/.test(lines) && /\$/.test(lines), 'Auction: codes in view, one line each with a rough cost: ' + lines.replace(/\s+/g, ' ').slice(0, 90));
+      ok(!(await page.$$eval('#codeLines a, #findings a', (l) => l.length)), 'Auction: no parts-store links');
+    }
+    else ok(/P0420 \u2014/.test(fnd) && (await page.$$eval('#findings a', (l) => l.length)) > 0, 'Trade still lists every code with parts links');
   }
   if (mode === 'checkin' || mode === 'codes') ok((await page.inputValue('#stock')).length === 6, 'Stock # = last 6 of VIN: ' + await page.inputValue('#stock'));
   else ok((await page.inputValue('#stock')) === '', 'lane/deal # left for the user');
@@ -81,8 +86,8 @@ async function runMode(browser, base, mode) {
     ok(await page.isVisible('#callCard'), 'the call shown right after picking');
     ok(/15-second/.test(await page.textContent('#idleBtn')), 'quick 15-second idle check');
     if (mode === 'auction') {
-      ok(!(await page.isVisible('#connectCard')) && !(await page.isVisible('#findings')) && await page.isVisible('#salePrice'), 'compact: scanner card and code list folded away, sale price in the call card');
-      ok(await page.isVisible('#healthMore summary'), 'compact: codes and readings one tap away: ' + await page.textContent('#healthMore summary'));
+      ok(!(await page.isVisible('#connectCard')) && !(await page.isVisible('#findings')) && await page.isVisible('#salePrice'), 'compact: scanner card and readings folded away, sale price in the call card');
+      ok(await page.isVisible('#healthMore summary'), 'compact: readings one tap away: ' + await page.textContent('#healthMore summary'));
     } else ok(await page.isVisible('#findings'), 'Trade: long layout unchanged (codes listed open)');
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, mode + '-1-picked.png') });
     await page.click('#idleBtn');
@@ -142,7 +147,7 @@ async function runMode(browser, base, mode) {
     ok(true, 'page length after the drive: ' + h + ' px (' + (h / 900).toFixed(1) + ' phone screens)');
     const parts = await page.evaluate(() => [...document.querySelectorAll('header, main > section')].filter((e) => e.offsetHeight).map((e) => (e.id || e.tagName) + ' ' + e.offsetHeight).join(', '));
     console.log('       parts: ' + parts);
-    if (mode === 'auction') ok(h < 2800, 'Auction (compact) is about 3 phone screens after every step (the long layout is about 10)');
+    if (mode === 'auction') ok(h < 3200, 'Auction (compact) is about 3 phone screens after every step, codes in view (the long layout is about 10)');
   }
   ok((await page.$$('#hist li')).length >= 1, 'saved in recent list');
   await page.click('#hist li .histopen');
@@ -152,6 +157,17 @@ async function runMode(browser, base, mode) {
   if (mode !== 'checkin') {
     await page.click('#nextBtn'); await page.waitForTimeout(300);
     ok(!(await page.isVisible('#resultCard')) && (await page.textContent('#modeTitle')) === 'Vehicle Scan', 'next vehicle goes back to the start');
+  }
+  if (mode === 'auction') {
+    // Next truck: opens straight in the last mode used, and Recents keeps one row per truck
+    await page.reload(); await page.waitForSelector('#splash', { state: 'detached', timeout: 6000 });
+    await page.click('#demoBtn');
+    await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
+    ok(!(await page.isVisible('#pickCard')) && /Auction/i.test(await page.textContent('#modeTitle')), 'next read opens in the last mode used (Auction), no pick step');
+    await page.waitForTimeout(300);
+    const rows = await page.$$eval('#hist li', (l) => l.map((x) => x.textContent));
+    ok(rows.length === 1 && /2 scans/.test(rows[0]), 'Recents: one row for the same truck scanned twice: ' + (rows[0] || '').replace(/\s+/g, ' ').slice(0, 80));
+    ok(/Scanned before/.test(await page.textContent('#codeLines')), 'rescan says what changed since the last scan: ' + ((await page.textContent('#codeLines')).match(/Scanned before[^.]*/) || [''])[0]);
   }
   const sent = await page.evaluate(() => window.__sent);
   ok(sent.length > 20, sent.length + ' scanner commands sent');
@@ -251,6 +267,7 @@ async function testCopy(browser, base) {
   const base = 'http://localhost:' + server.address().port + '/';
   failed += require('./deep-checks-test.js')();
   failed += require('./cel-codes-test.js')();
+  failed += require('./vin-basics-test.js')();
   const browser = await chromium.launch();
   try {
     await migration(browser, base);
