@@ -262,7 +262,7 @@
       // Only from the lane drive (no year/engine to go on, e.g. the VIN lookup is waiting for signal): a best guess
       const guess = !t.rule.gears && !!(t.drive && t.drive.verdict);
       const plus = t.gears === 6 && !t.conflict && !guess;
-      items.push({ id: 'trans', level: t.conflict || guess ? 'watch' : plus ? 'good' : t.gears ? 'info' : 'watch', big: true, title: 'Transmission: ' + (guess ? 'probably ' : '') + word + (guess ? ' (lane drive only; check the window sticker)' : plus ? ' (a plus: what our buyers want)' : ''), detail });
+      items.push({ id: 'trans', level: t.conflict || guess ? 'watch' : plus ? 'good' : t.gears ? 'info' : 'watch', big: true, title: 'Transmission: ' + (guess ? 'probably ' : '') + word + (guess ? ' (' + dn(rec) + ' only; check the window sticker)' : plus ? ' (a plus: what our buyers want)' : ''), detail });
     }
     // Misfire cause
     if (rec.idle) {
