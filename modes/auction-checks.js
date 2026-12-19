@@ -254,8 +254,10 @@
       else if (!t.drive) detail += (detail ? '. ' : '') + (t.gears ? 'The lane drive double-checks it.' : 'Accelerate firmly to 35\u201345 mph on the lane drive and it works it out.');
       if (t.conflict) { detail = 'VIN says ' + t.rule.gears + '-speed (' + t.rule.why + '), but the lane drive looked like a ' + t.drive.verdict + '-speed (' + t.drive.why + '). Check the shifter or window sticker.'; }
       // Jonathan: we prefer 6-speeds (our buyers know the 10-speed's problems), so a 6-speed shows as a plus
-      const plus = t.gears === 6 && !t.conflict;
-      items.push({ id: 'trans', level: t.conflict ? 'watch' : plus ? 'good' : t.gears ? 'info' : 'watch', big: true, title: 'Transmission: ' + word + (plus ? ' (a plus: what our buyers want)' : ''), detail });
+      // Only from the lane drive (no year/engine to go on, e.g. the VIN lookup is waiting for signal): a best guess
+      const guess = !t.rule.gears && !!(t.drive && t.drive.verdict);
+      const plus = t.gears === 6 && !t.conflict && !guess;
+      items.push({ id: 'trans', level: t.conflict || guess ? 'watch' : plus ? 'good' : t.gears ? 'info' : 'watch', big: true, title: 'Transmission: ' + (guess ? 'probably ' : '') + word + (guess ? ' (lane drive only; check the window sticker)' : plus ? ' (a plus: what our buyers want)' : ''), detail });
     }
     // Misfire cause
     if (rec.idle) {
