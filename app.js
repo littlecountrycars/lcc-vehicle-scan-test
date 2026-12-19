@@ -643,6 +643,7 @@
       renderVerdict($('idleVerdict'), a.overall, a.stats ? 'Average idle ' + a.stats.mean + ' RPM over ' + a.stats.samples + ' readings' : '');
       renderFindings($('idleFindings'), a.findings); foldCount('idleMore', 'What the idle found', a.findings.length + (a.findings.length === 1 ? ' item' : ' items'));
       show($('idleResult'));
+      if (M.compact) { show($('idleLive'), false); $('crankMore').open = false; }   // compact: just the result once it's done
       after();
     } catch (e) {
       err($('scanErr'), 'Idle check stopped: ' + ((e && e.message) || 'unknown error'));
@@ -863,7 +864,18 @@
     $('callWho').textContent = [current.decoded ? current.decoded.label : (current.vin || ''), current.stock ? M.stockShort + ' ' + current.stock : ''].filter(Boolean).join(' \u00b7 ');
     $('callWhy').textContent = c.why + ' Checked: ' + c.checked.join(', ') + (c.driveDone ? '.' : '. ' + M.driveName + ' not done yet.') + (c.level === 'problem' && M.problemNote ? ' ' + M.problemNote : '');
     const ul = $('flags'); ul.textContent = '';
-    for (const f of c.flags) { const li = document.createElement('li'); li.className = f.sev; li.textContent = f.title; if (f.detail) { const sp = document.createElement('span'); sp.textContent = f.detail; li.appendChild(sp); } ul.appendChild(li); }
+    // Compact: the reasons as one line each (tap for the detail), hard ones first, three shown and a "more" for the rest
+    const tight = !!M.compact, fl = tight ? [...c.flags].sort((a, b) => (a.sev === 'hard' ? 0 : 1) - (b.sev === 'hard' ? 0 : 1)) : c.flags;
+    fl.forEach((f, i) => {
+      const li = document.createElement('li'); li.className = f.sev + (tight && i >= 3 ? ' extra' : ''); li.textContent = f.title;
+      if (f.detail) { const sp = document.createElement('span'); sp.textContent = f.detail; li.appendChild(sp); if (tight) li.onclick = () => li.classList.toggle('showd'); }
+      ul.appendChild(li);
+    });
+    if (tight && fl.length > 3) {
+      const li = document.createElement('li'); li.className = 'morerow';
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'why'; b.textContent = '+ ' + (fl.length - 3) + ' more reason' + (fl.length - 3 > 1 ? 's' : '');
+      b.onclick = () => { ul.classList.add('all'); li.remove(); }; li.appendChild(b); ul.appendChild(li);
+    }
     show($('callBid'), !!c.mb);
     show($('scoutCallBtn'), !!M.scout && !c.mb);
     if (c.mb) $('callBidAmt').textContent = c.mb.bid > 0 ? money(c.mb.bid) : 'None';

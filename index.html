@@ -126,9 +126,20 @@ body.compact .verdict .kpi { font-size: 22px; }
 body.compact .spark { display: none; }
 body.compact #callPrice .f { margin-top: 10px; }
 body.compact #idleIntro { margin-bottom: 8px; }
+body.compact #callCard { order: -1; }
+body.compact #autoNote { display: none; }
+body.compact .vehname { font-size: 18px; }
+body.compact #flags li { cursor: pointer; padding-top: 8px; padding-bottom: 8px; }
+body.compact #flags li span { display: none; }
+body.compact #flags li.showd span { display: block; }
+body.compact #flags li.extra { display: none; }
+body.compact #flags.all li.extra { display: block; }
+#flags li.morerow { background: none; border: 0; padding: 0; }
+body.compact #checksList li.big b { font-size: inherit; text-transform: none; font-family: inherit; font-weight: 700; }
+body.compact #bidTitle, body.compact #bidBox > .grid2 { display: none; }
 body.compact #checksList li .cd { display: none; }
 body.compact #checksList li.showd .cd { display: block; }
-#checksList .why { border: 0; background: none; color: var(--lcc-orange); font-weight: 700; padding: 0 0 0 8px; min-height: 0; cursor: pointer; font-size: 14px; }
+#flags .why, #checksList .why { border: 0; background: none; color: var(--lcc-orange); font-weight: 700; padding: 0 0 0 8px; min-height: 0; cursor: pointer; font-size: 14px; }
 #checksList li.foldrow { display: block; background: none; padding: 0; }
 #checksList li.foldrow::before { display: none; }
 .callcard.good { border-color: var(--good); } .callcard.watch { border-color: var(--lcc-orange); } .callcard.problem { border-color: var(--problem); }
