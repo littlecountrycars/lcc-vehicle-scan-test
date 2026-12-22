@@ -3,7 +3,7 @@
      node tests/demo-test.js
    Checks: connecting reads the vehicle by itself; each option (Read codes, Check-In, Auction, Trade) shows its
    own steps, idles, drives and shows its result; saved scans open a summary; Auction and Trade never call monday.com;
-   no mode ever sends mode 04 (clear codes); old Check-In/Acquisition data carries over; Auction shows its stage
+   mode 04 (clear codes) is sent only from Read codes after Clear codes is confirmed (test copy), never from Auction or Trade; old Check-In/Acquisition data carries over; Auction shows its stage
    bar and Auction checks (tests/deep-checks-test.js covers the misfire and transmission logic); a camshaft code is
    Walk away in Auction only and a SuperCab takes its own line off the max bid. */
 const http = require('http');
@@ -79,6 +79,18 @@ async function runMode(browser, base, mode) {
   if (mode === 'codes') {
     ok(!(await page.isVisible('#idleCard')) && !(await page.isVisible('#driveCard')) && !(await page.isVisible('#estBox')), 'Read codes: no battery/idle, drive or estimate');
     ok(await page.isVisible('#shareBtn'), 'Read codes: share button shown');
+    // Clear codes (test copy): nothing is sent until the second tap
+    ok(await page.isVisible('#clearBtn'), 'Read codes: Clear codes button shown');
+    await page.click('#clearBtn');
+    ok(await page.isVisible('#clearAsk'), 'Clear codes asks first');
+    await page.click('#clearNo');
+    ok(!(await page.evaluate(() => window.__sent.includes('04'))), 'Cancel sends nothing');
+    await page.click('#clearBtn'); await page.click('#clearYes');
+    await page.waitForSelector('#clearMsg:not(.hidden)', { timeout: 20000 });
+    const cm = await page.textContent('#clearMsg');
+    ok(/Codes cleared/.test(cm), 'Yes clears the codes: ' + cm);
+    ok(await page.evaluate(() => window.__sent.filter((c) => c === '04').length === 1), 'mode 04 sent exactly once, after confirming');
+    ok(/No trouble codes/.test(await page.textContent('#verdict')), 'codes read back empty: ' + await page.textContent('#verdict'));
   } else {
     ok(await page.isVisible('#idleCard') && await page.isVisible('#driveCard'), 'battery/idle and drive steps shown');
   }
@@ -171,7 +183,10 @@ async function runMode(browser, base, mode) {
   }
   const sent = await page.evaluate(() => window.__sent);
   ok(sent.length > 20, sent.length + ' scanner commands sent');
-  ok(!sent.some((c) => c === '04' || /^04/.test(c)), 'never sent mode 04 (clear codes)');
+  if (mode === 'codes') ok(sent.filter((c) => /^04/.test(c)).length === 1, 'mode 04 only from the confirmed Clear codes tap');
+  else ok(!sent.some((c) => c === '04' || /^04/.test(c)), 'never sent mode 04 (clear codes) in ' + mode);
+  if (mode === 'auction' || mode === 'trade') ok(!(await page.isVisible('#clearBtn')), 'no Clear codes button in ' + mode);
+  if (mode === 'checkin') ok(await page.isVisible('#clearBtn'), 'Clear codes button shown in Check-In');
   ok(monday.length === 0, 'no monday.com calls from the demo truck (' + monday.length + ')');
   ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await ctx.close();

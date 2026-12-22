@@ -129,7 +129,10 @@
       const cmd = s.trim().toUpperCase().replace(/\s+/g, '');
       if (cmd.startsWith('ATSH')) this.hdr = cmd.slice(4);
       if (cmd === 'ATSP0' || cmd === 'ATSH7DF') this.hdr = null;
-      let ans = this.hdr && this.script[this.hdr + ':' + cmd] !== undefined ? this.script[this.hdr + ':' + cmd] : this.script[cmd];
+      // Clear codes (mode 04, test copy): the demo truck answers 44, then reads back with no codes and self-tests reset
+      if (cmd === '04' && !this.hdr) this.script.cleared = true;
+      const afterClear = { '04': '44', '03': '43 00', '07': '47 00', '0A': '4A 00', '0101': '41 01 00 07 E5 00', '0130': '41 30 00', '0131': '41 31 00 00' };
+      let ans = !this.hdr && this.script.cleared && afterClear[cmd] !== undefined ? afterClear[cmd] : this.hdr && this.script[this.hdr + ':' + cmd] !== undefined ? this.script[this.hdr + ':' + cmd] : this.script[cmd];
       if (this.hdr && cmd === '19028F' && ans === undefined) ans = 'NO DATA';
       if (typeof ans === 'function') ans = ans();
       // Several PIDs in one request ("010D0C04"): answer with each PID's data in one reply, like a CAN truck
@@ -828,6 +831,18 @@
   }
   // PID A4 (newer trucks): the gear the transmission is actually in, and that gear's ratio
   const decodeGear = (d) => ({ gear: (d[1] >> 4) & 15 || null, ratio: ((d[2] << 8) + d[3]) / 1000 || null }); // [A] flags, [B] high nibble = gear, [C,D] ratio x1000
+  /* Clear codes (mode 04). TEST COPY ONLY, Read codes and Check-In only, and only after the user confirms.
+     Clears stored, pending and (on most trucks) the check engine light, and resets the self-tests to not finished.
+     Most engine computers only accept it with the key on and the engine off. Reads the codes back afterwards. */
+  async function clearCodes(elm) {
+    let ok = false, reply = '';
+    try { const r = await elm.send('04', 8000); reply = r.join(' '); ok = r.some((l) => /^44/.test(l.replace(/\s/g, ''))); } catch (e) { reply = e.message; }
+    await sleep(1500);
+    const q = async (cmd, t) => { try { return parseMessages(await elm.send(cmd, t || 8000), elm.isCan); } catch (e) { return []; } };
+    const status = parseMonitors(pidData(await q('0101', 4000), 0x01));
+    const stored = parseDtcs(await q('03'), 0x43, elm.isCan), pending = parseDtcs(await q('07'), 0x47, elm.isCan), permanent = parseDtcs(await q('0A'), 0x4a, elm.isCan);
+    return { ok, reply, status, stored, pending, permanent };
+  }
   async function afterDrive(elm) {
     const q = async (cmd) => { try { return parseMessages(await elm.send(cmd, 8000), elm.isCan); } catch (e) { return []; } };
     return { stored: parseDtcs(await q('03'), 0x43, elm.isCan), pending: parseDtcs(await q('07'), 0x47, elm.isCan) };
@@ -1153,7 +1168,7 @@
   const stockFromVin = (vin) => (vin && vin.length >= 6 ? vin.slice(-6).toUpperCase() : null);
   const OBD = { SerialTransport, BleTransport, DemoTransport, DEMO_TRUCK, Elm, runScan, assess, describeCode, codeSeverity,
     idleCheck, assessIdle, liveSpeedRpm, parseMode06, readMisfires, parseMulti, decodeGear, stockFromVin, fixFor, partLinks, crankTest, assessCrank, TIER_WORD,
-    freezeFrame, describeFreeze, moduleScan, assessModules, moduleFix, makeFamily, driveLog, afterDrive, assessDrive,
+    freezeFrame, describeFreeze, moduleScan, assessModules, moduleFix, makeFamily, driveLog, afterDrive, clearCodes, assessDrive,
     parseMessages, parseDtcs, parseVin, parseMonitors, parseSupport, vinCheckOk, decodeDtc, cleanLines };
   if (typeof module !== 'undefined' && module.exports) module.exports = OBD; else root.OBD = OBD;
 })(typeof window !== 'undefined' ? window : globalThis);

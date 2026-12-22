@@ -1077,6 +1077,7 @@
     if (m.checks && !cust) { const ev = m.checks.evaluate(rec); if (ev.items.length) L.push('<b>' + esc(m.checksName || 'Checks') + ':</b><ul>' + ev.items.map((it) => '<li>' + esc(it.title) + (it.detail ? ' \u2014 ' + esc(it.detail) : '') + '</li>').join('') + '</ul>'); }
     L.push('<b>' + (cust ? 'Vehicle health check' : m.id === 'checkin' ? 'OBD2 check-in scan' : m.basic ? 'Code read' : 'Scan health') + ': ' + esc(LEVEL_WORD[a.overall]) + '</b>');
     L.push(esc(new Date(rec.at).toLocaleString()) + (rec.tech ? ' \u00b7 ' + esc(rec.tech) : ''));
+    if (rec.cleared && rec.cleared.ok && !cust) L.push('<b>Codes cleared</b> ' + esc(new Date(rec.cleared.at).toLocaleString()) + (rec.cleared.codes.length ? ' (' + esc(rec.cleared.codes.join(', ')) + ')' : '') + '. Self-tests reset.');
     const info = [];
     if (rec.vin) info.push('VIN ' + esc(rec.vin));
     if (rec.decoded) info.push(esc(rec.decoded.label));
@@ -1480,6 +1481,36 @@
   $('logClear').onclick = () => { clog.length = 0; $('connLog').textContent = ''; };
   $('disconnectBtn').onclick = disconnect;
   $('rescanBtn').onclick = readVehicle;
+  /* Clear codes (test copy): Read codes and Check-In only, two taps, then the codes are read back */
+  $('clearBtn').onclick = () => {
+    if (!elm || !current) { toast('Connect the scanner first.'); return; }
+    if (busy) { toast('Finish the current check first.'); return; }
+    show($('clearAsk')); show($('clearMsg'), false);
+  };
+  $('clearNo').onclick = () => show($('clearAsk'), false);
+  $('clearYes').onclick = async () => {
+    show($('clearAsk'), false);
+    if (!elm || !current || busy || !['codes', 'checkin'].includes(M.id)) return;
+    const rec = current, before = [...new Set([...(rec.scan.stored || []), ...(rec.scan.pending || []), ...(rec.scan.permanent || [])])];
+    busy = true; setPill(); $('clearBtn').disabled = true; $('clearBtn').textContent = 'Clearing codes\u2026';
+    try {
+      const r = await OBD.clearCodes(elm);
+      Object.assign(rec.scan, { stored: r.stored, pending: r.pending, permanent: r.permanent });
+      if (r.status) rec.scan.status = r.status;
+      rec.cleared = { at: new Date().toISOString(), ok: r.ok, codes: before };
+      rec.assessment = buildAssessment(rec.scan, null, M);
+      const left = [...new Set([...r.stored, ...r.pending])];
+      const m = $('clearMsg'); m.className = 'notice ' + (r.ok && !left.length ? 'ok' : 'err');
+      m.textContent = !r.ok ? 'The truck didn\u2019t accept the clear (' + (r.reply || 'no reply') + '). Turn the engine off, leave the key on, and try again.'
+        : left.length ? 'Cleared, but these came right back: ' + left.join(', ') + '. The problem is still there.'
+        : 'Codes cleared' + (before.length ? ' (' + before.join(', ') + ')' : '') + '. Self-tests are reset; drive it 50\u2013100 miles before inspection.';
+      show(m);
+      if (rec === current) renderScan();
+      saveHist();
+    } finally {
+      busy = false; setPill(); $('clearBtn').disabled = false; $('clearBtn').textContent = 'Clear codes\u2026';
+    }
+  };
   $('nextBtn').onclick = nextVehicle; $('nextTop').onclick = nextVehicle;
   $('feltYes').onclick = () => felt('yes'); $('feltNo').onclick = () => felt('no');
   $('sumClose').onclick = () => $('sumDlg').close();

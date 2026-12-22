@@ -389,6 +389,14 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
       <p class="muted small" style="margin:8px 0 0">Checks the engine computer runs on itself while driving. Clearing codes or disconnecting the battery resets them to not finished, and they take 50&ndash;100 miles of mixed driving to finish. Several not finished with few miles since codes were cleared can mean someone cleared codes to hide a problem.</p>
     </div>
     </details>
+    <div id="clearBox" data-modes="codes checkin" style="margin-top:12px">
+      <button id="clearBtn" type="button" class="btn block">Clear codes&hellip;</button>
+      <div id="clearAsk" class="notice err hidden" style="margin-top:8px">
+        <b>Clear the codes on this vehicle?</b> Only after the problem is fixed. It turns off the check engine light and resets the self-tests to not finished, so the truck can&rsquo;t pass inspection, and our own scans will show &ldquo;codes cleared recently&rdquo;, until it has 50&ndash;100 miles of mixed driving. Key on, engine off.
+        <div class="row" style="margin-top:10px"><button id="clearYes" type="button" class="btn dark" style="flex:1">Yes, clear codes</button><button id="clearNo" type="button" class="btn" style="flex:1">Cancel</button></div>
+      </div>
+      <div id="clearMsg" class="notice hidden" role="status" style="margin-top:8px"></div>
+    </div>
   </section>
 
   <section id="idleCard" class="card hidden">
@@ -504,7 +512,7 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
   </section>
 </main>
 <div id="toast" class="toast hidden" role="status"></div>
-<p class="foot">Little Country Cars &middot; Vehicle Scan &middot; Read-only scanner: it never clears codes.</p>
+<p class="foot">Little Country Cars &middot; Vehicle Scan &middot; Clears codes only when you tap Clear codes and confirm (Read codes and Check-In).</p>
 
 
 <dialog id="sumDlg" class="sum" aria-labelledby="sumTitle">
