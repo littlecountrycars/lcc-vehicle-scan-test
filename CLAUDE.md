@@ -91,7 +91,7 @@ The mode is picked per vehicle after it's read (see How the app flows). `?mode=c
 The Veepeak is classic Bluetooth: one app at a time. Another scan app (Car Scanner, Torque, OBD Fusion, Veepeak's own app) with auto-connect on can grab it in the background, and then this app can't open it. Fix: turn off auto-connect in that app (or uninstall unused scan apps), force-stop it, unplug the Veepeak 5 seconds, key ON, Try again. The app shows these steps under "Scanner won't connect?" when a connection fails, and the Connection log (Copy log) shows every step. More in `docs/HANDOFF-check-in-history.md` section 2.
 
 ## Rules
-- Read-only scanner: never send mode 04 (clear codes). The test checks this.
+- Read-only scanner: never send mode 04 (clear codes), except the test copy's **Clear codes** button (Dec 22, 2026, Dylan): Read codes and Check-In only, sent only after the user taps Clear codes and then "Yes, clear codes", then the codes and self-tests are read back and the summary notes it. Never in Auction or Trade. The test checks all of this. Not yet in the real app.
 - SCOUT (LCC's buy guide) is a private claude.ai artifact: https://claude.ai/artifact/6bBGxC5drP42KJE9sGJYgZ. The app only links to it and copies the VIN. Never copy SCOUT's sales data, costs or gross into this public repo.
 - LCC Brand Kit (lcc-brand skill): Country Orange #FF8C00, black, white, #666666 small print; status green #2E7D32 / red #C62828 only for state. Fjalla One headings, Arial body. Rounded corners. Nebraska orange icon. Plain, specific wording.
 - Parts: AutoZone Pro (button copies the VIN for Pro's VIN lookup), Advance, NAPA, Amazon.

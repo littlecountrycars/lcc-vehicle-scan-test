@@ -22,6 +22,6 @@ Little Country Cars' scan app for the Veepeak Bluetooth OBD2 scanner, on an Andr
 
 Open https://littlecountrycars.github.io/lcc-vehicle-scan/ in Chrome → ⋮ → Add to Home screen. Recent scans are on the start screen; tap one for its summary.
 
-- Read-only: it never clears codes.
+- Clear codes (test copy, Dec 22, 2026): Read codes and Check-In have a **Clear codes** button that asks before it sends anything. Auction and Trade never clear codes.
 - No keys or customer data live here. A monday.com token is stored only on the phone that uses it.
 - How the code is laid out, who owns what, and how to make changes: see `CLAUDE.md`.
