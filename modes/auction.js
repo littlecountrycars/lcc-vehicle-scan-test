@@ -57,7 +57,9 @@
   // know about codes that are stored but won't throw a check engine light"). Others are only counted in one line.
   // Walk away rules (camshaft, transmission codes) still look at every code. Set false to list them all again.
   engineCodesMilOnly: true,
-  // Auction checks (modes/auction-checks.js): misfire cause, 6- or 10-speed, timing chain, 10-speed shifts.
+  // Deep checks (modes/deep-checks.js): misfire cause, 6- or 10-speed, timing chain, 10-speed shifts.
+  deepChecks: true,
+  checksName: 'Auction checks',
   // Engines where a suspected dead cylinder is Walk away (Jonathan: "I'll never buy a 5.0 with a known or
   // suspected bad cylinder"). On other engines it's Caution with a compression test.
   deadCylinderWalkAway: ['5.0'],
