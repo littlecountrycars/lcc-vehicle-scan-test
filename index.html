@@ -140,6 +140,8 @@ body.compact #callCard { order: -1; }
 #sayBtn[aria-pressed="true"] { background: var(--lcc-orange); border-color: var(--lcc-orange); color: #000; }
 .callphoto { width: 100%; max-height: 120px; object-fit: cover; border-radius: 10px; margin-top: 8px; cursor: zoom-in; }
 .callphoto.big { max-height: none; object-fit: contain; cursor: zoom-out; }
+.outcome { margin-top: 10px; }
+.outcome .btn.dark { background: var(--fg); color: var(--bg); }
 .feesnote { margin: 8px 0 0; font-size: 14px; color: var(--muted); }
 .lanebar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
 .lanebar .sel { width: auto; flex: 1; min-width: 150px; }
@@ -385,6 +387,12 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
     <div id="callPrice"></div>
     <p id="callFees" class="feesnote hidden"><span>Buyer fee and transport are $0 in Settings, so the max bid comes out high by whatever they cost.</span> <button id="feesBtn" type="button" class="why">Set them</button></p>
     <div id="callBid" class="bidline hidden"><span id="callBidLabel">Max bid</span><span id="callBidAmt" class="kpi"></span></div>
+    <div id="outcomeBox" class="outcome hidden">
+      <div class="row"><button id="boughtBtn" type="button" class="btn" style="flex:1">Bought it</button><button id="passedBtn" type="button" class="btn" style="flex:1">Passed</button></div>
+      <div id="paidRow" class="row hidden" style="margin-top:8px"><input id="paidAmt" type="number" inputmode="numeric" placeholder="What you paid (optional)" style="flex:1; min-width:0"><button id="paidSave" type="button" class="btn dark">Save</button></div>
+      <p id="outcomeText" class="muted small hidden" style="margin:6px 0 0"></p>
+      <button id="handoffBtn" type="button" class="btn block hidden" style="margin-top:8px">Send this scan to Check-In</button>
+    </div>
     <p id="callEquity" class="muted small hidden" style="margin:6px 0 0"></p>
     <div class="row" style="margin-top:12px">
       <button id="scoutCallBtn" class="btn primary" style="flex:1">Sale price from SCOUT</button>

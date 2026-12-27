@@ -633,6 +633,39 @@
       const keys = await photoOp('readonly', (st) => st.getAllKeys()) || []; const gone = keys.filter((k) => !keep.has(k));
       if (gone.length) await photoOp('readwrite', (st) => { gone.forEach((k) => st.delete(k)); return null; }); } catch (e) {}
   }
+
+  // What happened at the lane (Auction): Bought it (what was paid, optional) or Passed. Kept on the phone only.
+  function outcomeWords(rec) { const o = rec && rec.outcome; return !o ? '' : o.kind === 'passed' ? 'Passed' : 'Bought' + (o.paid ? ' ' + money(o.paid) : ''); }
+  function setOutcome(kind, paid) {
+    if (!current) return;
+    current.outcome = kind ? { kind, paid: paid || null, at: new Date().toISOString() } : null;
+    renderOutcome(); saveHist();
+  }
+  function renderOutcome() {
+    const on = !!(M.outcomes && current && picked()); show($('outcomeBox'), on); if (!on) return;
+    const o = current.outcome;
+    $('boughtBtn').className = 'btn' + (o && o.kind === 'bought' ? ' dark' : ''); $('passedBtn').className = 'btn' + (o && o.kind === 'passed' ? ' dark' : '');
+    $('outcomeText').textContent = o ? outcomeWords(current) + ' \u00b7 ' + new Date(o.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+    show($('outcomeText'), !!o);
+    show($('handoffBtn'), !!(M.handoff && o && o.kind === 'bought'));
+  }
+  /* Hand a bought truck's scan to Check-In (docs/auction-to-checkin.md). Built switched off (handoff: false in
+     modes/auction.js) until Dylan answers the two open questions there. Never carries prices, the call or notes. */
+  function handoffData(rec) {
+    const s = rec.scan || {};
+    const ck = modeOf(rec).checks ? modeOf(rec).checks.evaluate(rec) : null;
+    return { v: 1, vin: rec.vin, at: rec.at, miles: rec.miles || s.odometerMi || null, label: vehicleLine(rec),
+      codes: { stored: s.stored || [], pending: s.pending || [], permanent: s.permanent || [] }, mil: !!(s.status && s.status.mil),
+      sinceClearMi: s.distSinceClearMi ?? null,
+      findings: rec.assessment.findings.filter((f) => f.level !== 'good').map((f) => f.title),
+      idle: rec.idleAssessment ? rec.idleAssessment.findings.filter((f) => f.level !== 'good').map((f) => f.title) : [],
+      drive: rec.driveAssessment ? rec.driveAssessment.findings.filter((f) => f.level !== 'good').map((f) => f.title) : [],
+      checks: ck ? ck.items.map((it) => it.title) : [] };
+  }
+  async function shareHandoff(rec) {
+    const url = location.origin + location.pathname + '#auctionscan=' + encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify(handoffData(rec))))));
+    try { if (navigator.share) { await navigator.share({ title: 'Auction scan for check-in', url }); return; } await navigator.clipboard.writeText(url); toast('Link copied. Send it to whoever does the check-in.'); } catch (e) {}
+  }
   // Lane list: compare two appraisals side by side
   let comparing = false, pickedForCompare = [];
   function compareTwo(a, b) {
@@ -1015,6 +1048,7 @@
     }
     show($('callBid'), !!c.mb);
     show($('callFees'), !!(M.feesReminder && !per().fees));
+    renderOutcome();
     sayCall(c);
     show($('scoutCallBtn'), !!M.scout && !c.mb);
     if (c.mb) $('callBidAmt').textContent = c.mb.bid > 0 ? money(c.mb.bid) : 'None';
@@ -1477,7 +1511,7 @@
       if (rec.stock && !m.stockFromVin) label += ' \u00b7 ' + m.stockShort + ' ' + rec.stock;
       if (rec.call) label += ' \u00b7 ' + rec.call.word + (rec.call.bid != null ? ' \u00b7 ' + (rec.call.bid > 0 ? money(rec.call.bid) : 'none') : '');
       const pend = rec.vin && !rec.decoded && !rec.demo ? ' \u00b7 lookup waiting for signal' : '';
-      const sent = m.id === 'checkin' ? (rec.sent ? ' \u00b7 sent' : rec.demo ? '' : ' \u00b7 not sent') : '';
+      const sent = m.id === 'checkin' ? (rec.sent ? ' \u00b7 sent' : rec.demo ? '' : ' \u00b7 not sent') : outcomeWords(rec) ? ' \u00b7 ' + outcomeWords(rec) : '';
       const grp = rec._group && rec._group.n > 1 ? ' \u00b7 ' + rec._group.n + ' scans' + (() => { const d = sinceLast(rec); return d && (d.added.length || d.gone.length) ? ' (' + [d.added.length ? 'new ' + d.added.join(' ') : '', d.gone.length ? 'gone ' + d.gone.join(' ') : ''].filter(Boolean).join(', ') + ')' : ''; })() : '';
       delete rec._group;
       left.querySelector('span').textContent = (on ? '' : m.label + ' \u00b7 ') + label + ' \u00b7 ' + new Date(rec.at).toLocaleDateString() + (rec.demo ? ' (demo)' : '') + grp + sent + pend;
@@ -1621,6 +1655,10 @@
   $('photoIn').onchange = async () => { const f = $('photoIn').files[0]; $('photoIn').value = ''; if (f && current) { await savePhoto(current, f); after(); } };
   $('callPhoto').onclick = () => $('callPhoto').classList.toggle('big');
   $('feesBtn').onclick = openSettings;
+  $('boughtBtn').onclick = () => { if (!current) return; show($('paidRow')); $('paidAmt').value = (current.outcome && current.outcome.paid) || ''; $('paidAmt').focus(); setOutcome('bought', current.outcome && current.outcome.paid); };
+  $('paidSave').onclick = () => { setOutcome('bought', +$('paidAmt').value || null); show($('paidRow'), false); };
+  $('passedBtn').onclick = () => { show($('paidRow'), false); setOutcome(current && current.outcome && current.outcome.kind === 'passed' ? null : 'passed'); };
+  $('handoffBtn').onclick = () => { if (current) shareHandoff(current); };
   $('todayOnly').onchange = renderHist; $('histSort').onchange = renderHist;
   $('compareBtn').onclick = () => { comparing = !comparing; pickedForCompare = []; $('compareBtn').textContent = comparing ? 'Cancel compare' : 'Compare 2'; renderHist(); };
   $('crankBtn').onclick = runCrank;
