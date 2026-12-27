@@ -82,7 +82,8 @@
 
   function per(id) {
     const m = MODES[id || M.id] || M; const p = settings.per[m.id] || {};
-    return { minProfit: p.minProfit != null ? +p.minProfit : (m.minProfit || 0), fees: p.fees != null ? +p.fees : (m.fees || 0), keepDays: +p.keepDays || m.keepDays || 30 };
+    return { minProfit: p.minProfit != null ? +p.minProfit : (m.minProfit || 0), fees: p.fees != null ? +p.fees : (m.fees || 0), keepDays: +p.keepDays || m.keepDays || 30,
+      superCabOff: p.superCabOff != null ? +p.superCabOff : (+m.superCabOff || 0), speak: !!p.speak };
   }
 
   let elm = null, transport = null, current = null, busy = false, match = null, sendMode = 'match', lastKind = 'serial';
@@ -231,6 +232,7 @@
       $('mathNote').textContent = M.resultName + ' = ' + M.priceLabel.toLowerCase() + ' − ' + M.estimateName.toLowerCase() + ' − ' + $('profitLabel').textContent.toLowerCase() + ' − ' + M.feesName.toLowerCase() + '.';
     }
     show($('scoutBtn'), !!M.scout); show($('scoutCallBtn'), !!M.scout);
+    syncSay(); show($('sayBtn'), !!M.readOut); show($('photoBtn'), !!M.runSheetPhoto);
     // Compact modes (Auction): detail folds start closed, and the sale price sits in the call card at the top
     const tight = !!M.compact && picked();
     document.body.classList.toggle('compact', tight);
@@ -279,7 +281,8 @@
       show($('driveBtn')); show($('crankLive'), false); show($('crankFindings'), false);
     }
     applyMode();
-    renderScan(); prepIdle(); renderEstimate(); renderFacts(); renderChecks(); stageNow();
+    if (first) lastSaid = '';
+    renderScan(); prepIdle(); renderEstimate(); renderFacts(); renderChecks(); stageNow(); showPhoto(current);
     if (isBid()) { renderBid(); renderCall(); }
     if (isMonday()) lookupMatch();
     saveHist();
@@ -375,7 +378,11 @@
   function lost() {
     if (!transport) return;
     transport = null; elm = null; setPill();
+    if (driveAbort) driveAbort.abort();   // a drive loop with no scanner would spin
     $('connectMsg').textContent = 'Lost the scanner. Check it\u2019s still plugged in, then tap Connect.';
+    renderScreen();
+    if (picked()) { stage('Scanner dropped', 'act', 'Tap Connect scanner. What was read so far is saved.'); say('Scanner dropped.'); }
+    $('connectCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   /* ---------- scan ---------- */
@@ -588,6 +595,97 @@
     } finally { watching = false; }
   }
 
+  /* ---------- Auction extras ---------- */
+  // Read-out (earbuds): the call, the top reasons and the max bid, when they change; step changes too
+  let lastSaid = '';
+  function say(text) {
+    if (!text || !per().speak || !window.speechSynthesis || !M.readOut) return;
+    try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.rate = 1.05; speechSynthesis.speak(u); } catch (e) {}
+  }
+  function syncSay() { const on = per().speak; $('sayBtn').setAttribute('aria-pressed', on ? 'true' : 'false'); }
+  let sayTimer = null;
+  function sayCall(c, now) {
+    if (!M.readOut || !per().speak || busy) return;
+    const reasons = c.flags.slice().sort((a, b) => (a.sev === 'hard' ? 0 : 1) - (b.sev === 'hard' ? 0 : 1)).slice(0, 2).map((f) => f.title.replace(/\(.*?\)/g, ''));
+    const bid = c.mb ? (c.mb.bid > 0 ? 'Max bid ' + money(c.mb.bid) + '.' : 'No max bid.') : '';
+    const text = [c.word + '.', reasons.join('. ') + (reasons.length ? '.' : ''), bid].filter(Boolean).join(' ');
+    if (text === lastSaid) return;
+    clearTimeout(sayTimer); sayTimer = setTimeout(() => { lastSaid = text; say(text); }, now ? 0 : 1500);   // wait for typing to settle
+  }
+  // Run-sheet photo: a smaller copy kept in this app's own database on the phone, tied to the appraisal
+  const PDB = 'lcc-vehicle-scan-photos';
+  function photoDb() { return new Promise((res, rej) => { const r = indexedDB.open(PDB, 1); r.onupgradeneeded = () => r.result.createObjectStore('p'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+  async function photoOp(mode, fn) { const db = await photoDb(); return new Promise((res, rej) => { const tx = db.transaction('p', mode), st = tx.objectStore('p'); const q = fn(st); tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error); }); }
+  async function savePhoto(rec, file) {
+    try {
+      const img = await createImageBitmap(file), k = Math.min(1, 1100 / Math.max(img.width, img.height));
+      const cv = document.createElement('canvas'); cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      const url = cv.toDataURL('image/jpeg', 0.6);
+      await photoOp('readwrite', (st) => st.put(url, rec.id));
+      rec.photo = true; showPhoto(rec); toast('Run sheet photo saved with this appraisal.');
+    } catch (e) { toast('Couldn\u2019t save the photo: ' + ((e && e.message) || 'unknown error')); }
+  }
+  async function photoOf(rec) { if (!rec || !rec.photo) return null; try { return await photoOp('readonly', (st) => st.get(rec.id)); } catch (e) { return null; } }
+  async function showPhoto(rec) { const el = $('callPhoto'); const url = await photoOf(rec); if (rec !== current) return; el.classList.remove('big'); if (url) el.src = url; show(el, !!url); }
+  async function prunePhotos() {
+    try { const keep = new Set(store.get(LS.hist, []).map((r) => r.id)); if (current) keep.add(current.id);
+      const keys = await photoOp('readonly', (st) => st.getAllKeys()) || []; const gone = keys.filter((k) => !keep.has(k));
+      if (gone.length) await photoOp('readwrite', (st) => { gone.forEach((k) => st.delete(k)); return null; }); } catch (e) {}
+  }
+
+  // What happened at the lane (Auction): Bought it (what was paid, optional) or Passed. Kept on the phone only.
+  function outcomeWords(rec) { const o = rec && rec.outcome; return !o ? '' : o.kind === 'passed' ? 'Passed' : 'Bought' + (o.paid ? ' ' + money(o.paid) : ''); }
+  function setOutcome(kind, paid) {
+    if (!current) return;
+    current.outcome = kind ? { kind, paid: paid || null, at: new Date().toISOString() } : null;
+    renderOutcome(); saveHist();
+  }
+  function renderOutcome() {
+    const on = !!(M.outcomes && current && picked()); show($('outcomeBox'), on); if (!on) return;
+    const o = current.outcome;
+    $('boughtBtn').className = 'btn' + (o && o.kind === 'bought' ? ' dark' : ''); $('passedBtn').className = 'btn' + (o && o.kind === 'passed' ? ' dark' : '');
+    $('outcomeText').textContent = o ? outcomeWords(current) + ' \u00b7 ' + new Date(o.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+    show($('outcomeText'), !!o);
+    show($('handoffBtn'), !!(M.handoff && o && o.kind === 'bought'));
+  }
+  /* Hand a bought truck's scan to Check-In (docs/auction-to-checkin.md). Built switched off (handoff: false in
+     modes/auction.js) until Dylan answers the two open questions there. Never carries prices, the call or notes. */
+  function handoffData(rec) {
+    const s = rec.scan || {};
+    const ck = modeOf(rec).checks ? modeOf(rec).checks.evaluate(rec) : null;
+    return { v: 1, vin: rec.vin, at: rec.at, miles: rec.miles || s.odometerMi || null, label: vehicleLine(rec),
+      codes: { stored: s.stored || [], pending: s.pending || [], permanent: s.permanent || [] }, mil: !!(s.status && s.status.mil),
+      sinceClearMi: s.distSinceClearMi ?? null,
+      findings: rec.assessment.findings.filter((f) => f.level !== 'good').map((f) => f.title),
+      idle: rec.idleAssessment ? rec.idleAssessment.findings.filter((f) => f.level !== 'good').map((f) => f.title) : [],
+      drive: rec.driveAssessment ? rec.driveAssessment.findings.filter((f) => f.level !== 'good').map((f) => f.title) : [],
+      checks: ck ? ck.items.map((it) => it.title) : [] };
+  }
+  async function shareHandoff(rec) {
+    const url = location.origin + location.pathname + '#auctionscan=' + encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify(handoffData(rec))))));
+    try { if (navigator.share) { await navigator.share({ title: 'Auction scan for check-in', url }); return; } await navigator.clipboard.writeText(url); toast('Link copied. Send it to whoever does the check-in.'); } catch (e) {}
+  }
+  // Lane list: compare two appraisals side by side
+  let comparing = false, pickedForCompare = [];
+  function compareTwo(a, b) {
+    const row = (label, fa, cls) => '<tr><th>' + esc(label) + '</th>' + [a, b].map((r) => '<td' + (cls ? ' class="' + esc(cls(r) || '') + '"' : '') + '>' + esc(fa(r) == null || fa(r) === '' ? '\u2014' : String(fa(r))) + '</td>').join('') + '</tr>';
+    const ck = (r) => { const m = modeOf(r); return m.checks ? m.checks.evaluate(r) : null; };
+    const mis = (r) => { const e = ck(r); const it = e && e.items.find((x) => x.id === 'misfire'); return it ? it.title : ''; };
+    const tr = (r) => { const e = ck(r); return e && e.trans && e.trans.gears ? e.trans.gears + '-speed' : ''; };
+    const codes = (r) => r.assessment.findings.filter((f) => f.code && f.level !== 'good').map((f) => f.code).join(', ') || 'None in view';
+    return '<table class="cmp">' + row('Truck', (r) => vehicleLine(r) || r.vin) + row('Lane / run #', (r) => r.stock) +
+      row('Call', (r) => r.call && r.call.word, (r) => r.call && r.call.level) + row('Max bid', (r) => r.call && r.call.bid != null ? (r.call.bid > 0 ? money(r.call.bid) : 'None') : '') +
+      row('Recon', (r) => money(estTotal(r))) + row('Codes', codes) + row('Misfire', mis) + row('Transmission', tr) +
+      row('Lane drive', (r) => r.driveAssessment ? (r.driveAssessment.overall === 'good' ? 'Fine' : 'Needs a look') : 'Not done') + '</table>';
+  }
+  function openCompare(a, b) {
+    $('sumTitle').textContent = 'Side by side'; $('sumMeta').textContent = 'Tap Close to go back to the lane list.';
+    $('sumBody').innerHTML = compareTwo(a, b);
+    ['sumMonday', 'sumSend', 'sumCust', 'sumShare'].forEach((id) => $(id) && show($(id), false));
+    sumRec = null; if (!$('sumDlg').open) $('sumDlg').showModal(); $('sumDlg').scrollTop = 0;
+  }
+
   /* ---------- step status bar (modes with stages: true) ----------
      One big line at the bottom of the screen that says what to do right now: key on, start it, idling,
      ready for the drive, driving, park it. tone: wait (black), act (orange), ready (green). */
@@ -595,6 +693,7 @@
     const el = $('stageBar'); if (!el) return;
     if (!M.stages || !picked() || !text) { show(el, false); document.body.classList.remove('has-stage'); return; }
     el.className = 'stage ' + (tone || 'wait');
+    if ($('stageText').textContent !== text && !/^Done/.test(text) && !/s left/.test(sub || '')) say(text);   // read-out: each new step once (the call itself is read separately)
     $('stageText').textContent = text; $('stageSub').textContent = sub || ''; show($('stageSub'), !!sub);
     show(el); document.body.classList.add('has-stage');
   }
@@ -798,7 +897,9 @@
     const codes = new Set();
     for (const f of a.findings) {
       if (f.code && f.level !== 'good') { const fx = OBD.fixFor(f.code); codes.add(f.code); add('code:' + f.code, f.code + ' ' + OBD.describeCode(f.code), fx.range, fx.parts.join(', ')); }
-      if (f.moduleCode && f.level !== 'good') { const fx = OBD.moduleFix(f.module); add('mod:' + f.module + ':' + f.moduleCode, f.module + ' ' + f.moduleCode, fx.range, fx.parts.join(', ')); }
+      // Auction (oldModuleCodesInRecon false): a stored module code that may be old adds no recon line; active codes and airbag faults still do
+      const oldOk = modeOf(rec).oldModuleCodesInRecon !== false || /active now/.test(f.title) || /Airbag/.test(f.module || '');
+      if (f.moduleCode && f.level !== 'good' && oldOk) { const fx = OBD.moduleFix(f.module); add('mod:' + f.module + ':' + f.moduleCode, f.module + ' ' + f.moduleCode, fx.range, fx.parts.join(', ')); }
     }
     const misfireCode = [...codes].some((c) => /^P03/.test(c));
     // What it costs us, not retail: Walmart or a used battery, cheap parts, our labor
@@ -912,7 +1013,7 @@
     if (!sale) return null;
     const m = modeOf(rec), p = per(m.id);
     const recon = estTotal(rec), profit = p.minProfit, fees = p.fees;
-    const superCab = m.superCabOff && isSuperCab(rec) ? +m.superCabOff : 0;
+    const superCab = p.superCabOff && m.superCabOff != null && isSuperCab(rec) ? p.superCabOff : 0;
     const bid = sale - recon - profit - superCab - fees;
     const payoff = +rec.payoff || 0;
     return { sale, recon, profit, superCab, fees, bid, payoff, equity: payoff ? bid - payoff : null };
@@ -950,6 +1051,9 @@
       b.onclick = () => { ul.classList.add('all'); li.remove(); }; li.appendChild(b); ul.appendChild(li);
     }
     show($('callBid'), !!c.mb);
+    show($('callFees'), !!(M.feesReminder && !per().fees));
+    renderOutcome();
+    sayCall(c);
     show($('scoutCallBtn'), !!M.scout && !c.mb);
     if (c.mb) $('callBidAmt').textContent = c.mb.bid > 0 ? money(c.mb.bid) : 'None';
     const eq = c.mb && c.mb.equity != null;
@@ -1031,7 +1135,7 @@
     if (busy) return;
     keepFields();
     current = rec; M = modeOf(rec); match = null; pickOpen = false; lastDrive = null;
-    applyMode(); renderVehicle(); renderScan(); prepIdle(); renderEstimate(); renderChecks(); stageNow();
+    applyMode(); renderVehicle(); renderScan(); prepIdle(); renderEstimate(); renderChecks(); stageNow(); showPhoto(rec);
     $('notes').value = rec.notes || ''; $('salePrice').value = rec.salePrice || ''; $('payoff').value = rec.payoff || '';
     if (isBid()) { renderBid(); renderCall(); }
     if (isMonday() && !rec.sent) lookupMatch();
@@ -1364,7 +1468,7 @@
     store.set(LS.hist, keepRecent(h));
     renderHist();
   }
-  function purgeOld() { const h = store.get(LS.hist, []), k = keepRecent(h); if (k.length !== h.length) store.set(LS.hist, k); }
+  function purgeOld() { const h = store.get(LS.hist, []), k = keepRecent(h); if (k.length !== h.length) store.set(LS.hist, k); prunePhotos(); }
   function updateHist(rec) {
     if (!rec) return;
     const h = store.get(LS.hist, []); const i = h.findIndex((x) => x.id === rec.id);
@@ -1375,13 +1479,20 @@
   function renderHist() {
     const on = picked();
     // One row per truck (VIN): the newest scan, with a count and what changed since the one before
-    const seen = new Map();
-    const h = store.get(LS.hist, []).filter((r) => r.mode && (!on || r.mode === M.id)).filter((r) => {
+    const seen = new Map(), lane = on && M.laneList;
+    show($('laneBar'), lane);
+    const today = new Date().toDateString(), lvl = { good: 0, watch: 1, problem: 2 };
+    let h = store.get(LS.hist, []).filter((r) => r.mode && (!on || r.mode === M.id)).filter((r) => !lane || !$('todayOnly').checked || new Date(r.at).toDateString() === today).filter((r) => {
       if (!r.vin) return true;
       const k = r.vin + (r.demo ? ':demo' : '');
       if (seen.has(k)) { seen.get(k).n++; return false; }
       seen.set(k, { n: 1 }); r._group = seen.get(k); return true;
     });
+    // Lane list sorting: best call first (then highest max bid), or by lane / run #
+    const srt = lane ? $('histSort').value : 'new';
+    if (srt === 'best') h = h.slice().sort((a, b) => (lvl[(a.call || {}).level] ?? 3) - (lvl[(b.call || {}).level] ?? 3) || ((b.call || {}).bid || -1e9) - ((a.call || {}).bid || -1e9));
+    else if (srt === 'lane') h = h.slice().sort((a, b) => String(a.stock || '~').localeCompare(String(b.stock || '~'), undefined, { numeric: true }));
+    $('hist').classList.toggle('picking', comparing);
     $('histTitle').textContent = on ? 'Recent ' + M.records : 'Recent scans';
     $('keepNote').textContent = on ? 'Kept on this phone for ' + daysWord(per().keepDays) + ', then cleared automatically. Change it in Settings.' : 'Tap one to see its summary. Each kind is kept on this phone for its own number of days.';
     show($('histCard'), h.length > 0);
@@ -1404,11 +1515,16 @@
       if (rec.stock && !m.stockFromVin) label += ' \u00b7 ' + m.stockShort + ' ' + rec.stock;
       if (rec.call) label += ' \u00b7 ' + rec.call.word + (rec.call.bid != null ? ' \u00b7 ' + (rec.call.bid > 0 ? money(rec.call.bid) : 'none') : '');
       const pend = rec.vin && !rec.decoded && !rec.demo ? ' \u00b7 lookup waiting for signal' : '';
-      const sent = m.id === 'checkin' ? (rec.sent ? ' \u00b7 sent' : rec.demo ? '' : ' \u00b7 not sent') : '';
+      const sent = m.id === 'checkin' ? (rec.sent ? ' \u00b7 sent' : rec.demo ? '' : ' \u00b7 not sent') : outcomeWords(rec) ? ' \u00b7 ' + outcomeWords(rec) : '';
       const grp = rec._group && rec._group.n > 1 ? ' \u00b7 ' + rec._group.n + ' scans' + (() => { const d = sinceLast(rec); return d && (d.added.length || d.gone.length) ? ' (' + [d.added.length ? 'new ' + d.added.join(' ') : '', d.gone.length ? 'gone ' + d.gone.join(' ') : ''].filter(Boolean).join(', ') + ')' : ''; })() : '';
       delete rec._group;
       left.querySelector('span').textContent = (on ? '' : m.label + ' \u00b7 ') + label + ' \u00b7 ' + new Date(rec.at).toLocaleDateString() + (rec.demo ? ' (demo)' : '') + grp + sent + pend;
-      left.onclick = () => openSummary(rec);
+      l.classList.toggle('sel', comparing && pickedForCompare.some((x) => x.id === rec.id));
+      left.onclick = () => {
+        if (!comparing) return openSummary(rec);
+        pickedForCompare = pickedForCompare.some((x) => x.id === rec.id) ? pickedForCompare.filter((x) => x.id !== rec.id) : [...pickedForCompare, rec].slice(-2);
+        if (pickedForCompare.length === 2) { const [a, b] = pickedForCompare; comparing = false; pickedForCompare = []; $('compareBtn').textContent = 'Compare 2'; renderHist(); openCompare(a, b); } else renderHist();
+      };
       const canSend = m.id === 'checkin' && !rec.sent && !rec.demo;
       act.textContent = canSend ? 'Send' : 'Open';
       act.onclick = canSend ? () => send(rec, { fromHistory: true }) : () => openSummary(rec);
@@ -1423,6 +1539,8 @@
     $('sumTitle').textContent = vehicleLine(rec) || rec.vin || 'Vehicle';
     $('sumMeta').textContent = m.label + ' · ' + new Date(rec.at).toLocaleString() + (rec.demo ? ' · demo' : '') + (rec.stock ? ' · ' + m.stockLabel + ' ' + rec.stock : '');
     $('sumBody').innerHTML = reportLines(rec);
+    show($('sumShare'));
+    photoOf(rec).then((url) => { if (url && sumRec === rec) { const im = document.createElement('img'); im.src = url; im.alt = 'Run sheet photo'; im.className = 'callphoto big'; $('sumBody').prepend(im); } });
     const older = scansOf(rec);
     if (older.length) {
       const box = document.createElement('div'); box.className = 'earlier';
@@ -1445,6 +1563,7 @@
     const p = per();
     $('techName').value = settings.name; $('token').value = settings.token; $('fillDefault').checked = settings.fill; $('testMsg').textContent = '';
     $('minProfit').value = p.minProfit; $('feesTransport').value = p.fees || '';
+    $('superCabOff').value = p.superCabOff || ''; $('speakSet').checked = p.speak;
     const sel = $('keepDays'); sel.textContent = '';
     const opts = [...new Set([...(M.keepOptions || [M.keepDays]), p.keepDays])].sort((a, b) => a - b);
     for (const d of opts) { const o = document.createElement('option'); o.value = d; o.textContent = daysWord(d) + (d === M.keepDays ? ' (default)' : ''); sel.appendChild(o); }
@@ -1454,6 +1573,7 @@
   function saveSettings() {
     const pm = Object.assign({}, settings.per[M.id]);
     if (isBid()) { pm.minProfit = $('minProfit').value === '' ? M.minProfit : +$('minProfit').value; pm.fees = +$('feesTransport').value || 0; }
+    if (M.id === 'auction') { pm.superCabOff = $('superCabOff').value === '' ? (+M.superCabOff || 0) : +$('superCabOff').value; pm.speak = $('speakSet').checked; }
     pm.keepDays = +$('keepDays').value || M.keepDays;
     settings = Object.assign(settings, { name: $('techName').value.trim(), token: $('token').value.trim(), fill: $('fillDefault').checked });
     settings.per[M.id] = pm;
@@ -1533,6 +1653,18 @@
   window.addEventListener('online', retryPending);
   setInterval(retryPending, 60000);
   $('idleBtn').onclick = () => runIdle(idleSecs());
+  // Auction extras: read-out, run-sheet photo, fees reminder, lane list
+  $('sayBtn').onclick = () => { const pm = settings.per[M.id] = Object.assign({}, settings.per[M.id]); pm.speak = !per().speak; store.set(LS.settings, settings); syncSay(); if (pm.speak) { lastSaid = ''; if (current && isBid()) sayCall(theCall(current), true); } else if (window.speechSynthesis) speechSynthesis.cancel(); };
+  $('photoBtn').onclick = () => $('photoIn').click();
+  $('photoIn').onchange = async () => { const f = $('photoIn').files[0]; $('photoIn').value = ''; if (f && current) { await savePhoto(current, f); after(); } };
+  $('callPhoto').onclick = () => $('callPhoto').classList.toggle('big');
+  $('feesBtn').onclick = openSettings;
+  $('boughtBtn').onclick = () => { if (!current) return; show($('paidRow')); $('paidAmt').value = (current.outcome && current.outcome.paid) || ''; $('paidAmt').focus(); setOutcome('bought', current.outcome && current.outcome.paid); };
+  $('paidSave').onclick = () => { setOutcome('bought', +$('paidAmt').value || null); show($('paidRow'), false); };
+  $('passedBtn').onclick = () => { show($('paidRow'), false); setOutcome(current && current.outcome && current.outcome.kind === 'passed' ? null : 'passed'); };
+  $('handoffBtn').onclick = () => { if (current) shareHandoff(current); };
+  $('todayOnly').onchange = renderHist; $('histSort').onchange = renderHist;
+  $('compareBtn').onclick = () => { comparing = !comparing; pickedForCompare = []; $('compareBtn').textContent = comparing ? 'Cancel compare' : 'Compare 2'; renderHist(); };
   $('crankBtn').onclick = runCrank;
   $('driveBtn').onclick = startDrive;
   $('driveEnd').onclick = () => { if (driveAbort) driveAbort.abort(); };

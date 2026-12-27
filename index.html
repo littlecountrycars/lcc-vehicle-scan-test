@@ -135,6 +135,22 @@ body.compact #idleIntro { margin-bottom: 8px; }
 #connectCard.slim #logBox { margin: 0; flex-basis: 100%; }
 #connectCard.slim #logBox summary { min-height: 28px; padding: 0; font-size: 14px; color: var(--muted); }
 body.compact #callCard { order: -1; }
+/* Auction call card extras: run-sheet photo, read-out button, fees reminder; lane list controls */
+.calltools { display: flex; gap: 6px; margin-left: auto; }
+#sayBtn[aria-pressed="true"] { background: var(--lcc-orange); border-color: var(--lcc-orange); color: #000; }
+.callphoto { width: 100%; max-height: 120px; object-fit: cover; border-radius: 10px; margin-top: 8px; cursor: zoom-in; }
+.callphoto.big { max-height: none; object-fit: contain; cursor: zoom-out; }
+.outcome { margin-top: 10px; }
+.outcome .btn.dark { background: var(--fg); color: var(--bg); }
+.feesnote { margin: 8px 0 0; font-size: 14px; color: var(--muted); }
+.lanebar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.lanebar .sel { width: auto; flex: 1; min-width: 150px; }
+#hist.picking li .histopen::before { content: ''; width: 18px; height: 18px; border: 2px solid var(--fg); border-radius: 5px; flex: none; margin-right: 6px; }
+#hist.picking li.sel .histopen::before { background: var(--lcc-orange); border-color: var(--lcc-orange); }
+table.cmp { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.cmp th, table.cmp td { text-align: left; vertical-align: top; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+table.cmp th { color: var(--muted); font-weight: 400; width: 28%; }
+table.cmp td.good { color: var(--good); font-weight: 700; } table.cmp td.watch { color: #B36200; font-weight: 700; } table.cmp td.problem { color: var(--problem); font-weight: 700; }
 /* Compact findings: one line each (code, what it is, rough cost); tap for the detail */
 ul.findings li.tight { cursor: pointer; padding: 8px 12px; }
 ul.findings li.tight b { display: flex; justify-content: space-between; gap: 8px; font-size: 15px; }
@@ -354,14 +370,28 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
   </section>
 
   <section id="callCard" class="card callcard hidden" aria-live="polite">
-    <div class="call"><span id="callWord" class="word"></span><span id="callWho" class="who"></span></div>
+    <div class="call"><span id="callWord" class="word"></span><span id="callWho" class="who"></span>
+      <span class="calltools" data-modes="auction">
+        <button id="photoBtn" class="iconbtn" type="button" aria-label="Photo of the run sheet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
+        <button id="sayBtn" class="iconbtn" type="button" aria-pressed="false" aria-label="Read the call out loud"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg></button>
+      </span>
+      <input id="photoIn" type="file" accept="image/*" capture="environment" class="hidden">
+    </div>
+    <img id="callPhoto" class="callphoto hidden" alt="Run sheet photo">
     <p id="callWhy" style="margin:6px 0 0"></p>
     <ul id="flags" class="flags"></ul>
     <div id="checksBox" class="hidden" style="margin-top:12px">
       <span id="checksBoxTitle" class="muted small">Auction checks</span>
     </div>
     <div id="callPrice"></div>
+    <p id="callFees" class="feesnote hidden"><span>Buyer fee and transport are $0 in Settings, so the max bid comes out high by whatever they cost.</span> <button id="feesBtn" type="button" class="why">Set them</button></p>
     <div id="callBid" class="bidline hidden"><span id="callBidLabel">Max bid</span><span id="callBidAmt" class="kpi"></span></div>
+    <div id="outcomeBox" class="outcome hidden">
+      <div class="row"><button id="boughtBtn" type="button" class="btn" style="flex:1">Bought it</button><button id="passedBtn" type="button" class="btn" style="flex:1">Passed</button></div>
+      <div id="paidRow" class="row hidden" style="margin-top:8px"><input id="paidAmt" type="number" inputmode="numeric" placeholder="What you paid (optional)" style="flex:1; min-width:0"><button id="paidSave" type="button" class="btn dark">Save</button></div>
+      <p id="outcomeText" class="muted small hidden" style="margin:6px 0 0"></p>
+      <button id="handoffBtn" type="button" class="btn block hidden" style="margin-top:8px">Send this scan to Check-In</button>
+    </div>
     <p id="callEquity" class="muted small hidden" style="margin:6px 0 0"></p>
     <div class="row" style="margin-top:12px">
       <button id="scoutCallBtn" class="btn primary" style="flex:1">Sale price from SCOUT</button>
@@ -508,6 +538,11 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
   <section id="histCard" class="card hidden">
     <h2 id="histTitle">Recent scans</h2>
     <p id="keepNote" class="muted small" style="margin:0 0 8px"></p>
+    <div id="laneBar" class="lanebar hidden" data-modes="auction">
+      <label class="check"><input id="todayOnly" type="checkbox" checked><span>Today only</span></label>
+      <select id="histSort" class="sel" aria-label="Sort"><option value="new">Newest first</option><option value="best">Best call, then highest max bid</option><option value="lane">Lane / run #</option></select>
+      <button id="compareBtn" type="button" class="btn">Compare 2</button>
+    </div>
     <ul id="hist" class="hist"></ul>
   </section>
 </main>
@@ -547,6 +582,8 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
     <div data-money="bid" style="display:grid; gap:12px">
       <label class="f"><span id="profitLabel">Minimum profit after recon</span><input id="minProfit" type="number" inputmode="numeric" placeholder="2500"></label>
       <label class="f"><span id="feesLabel">Buyer fee + transport per vehicle</span><input id="feesTransport" type="number" inputmode="numeric" placeholder="0"></label>
+      <label class="f" data-modes="auction">Extra off the max bid for a SuperCab<input id="superCabOff" type="number" inputmode="numeric"></label>
+      <label class="check" data-modes="auction"><input id="speakSet" type="checkbox"><span>Read the call out loud (earbuds) when it changes</span></label>
       <span id="mathNote" class="muted small"></span>
     </div>
     <label class="f"><span id="keepLabel">Keep saved scans on this phone</span>

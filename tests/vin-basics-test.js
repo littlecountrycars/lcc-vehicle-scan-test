@@ -8,7 +8,7 @@ let failed = 0;
 const ok = (cond, msg) => { console.log((cond ? '  ok   ' : '  FAIL ') + msg); if (!cond) failed++; };
 console.log('\nVIN basics (no signal needed)');
 const cases = [
-  ['1FTEW1EG7HKD57918', '2017 Ford F-150 3.5L V6 EcoBoost'],
+  ['1FTEW1EG0HKA00001', '2017 Ford F-150 3.5L V6 EcoBoost'],
   ['1FTEW1EP4JFD00042', '2018 Ford F-150 2.7L V6 EcoBoost'],
   ['1FTEW1E88HFA00000', '2017 Ford F-150 3.5L V6'],
   ['1FTFX1EF2FFA00000', '2015 Ford F-150 5.0L V8'],
@@ -18,6 +18,6 @@ const cases = [
   ['5TFDY5F10LX000000', '2020'],                     // not a Ford: year only
 ];
 for (const [vin, label] of cases) { const d = vinBasics(vin); ok(d && d.label === label && d.local, vin + ': ' + (d && d.label)); }
-ok(vinBasics('1FTEW1EG7HKD5791') === null, 'short VIN: nothing');
+ok(vinBasics('1FTEW1EG0HKA0000') === null, 'short VIN: nothing');
 if (require.main === module) { console.log(failed ? '\n' + failed + ' FAILED' : '\nall passed'); process.exit(failed ? 1 : 0); }
 module.exports = () => failed;
