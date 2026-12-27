@@ -1096,7 +1096,8 @@
   /* opts.milOnly (a mode's engineCodesMilOnly): list only the engine codes that are turning on the check engine
      light. Permanent codes (Mode 0A) are kept only for codes that lit the light, so with the light on, a stored
      code that is also permanent is one of the light's; if the truck has no permanent list, every stored code shows.
-     Pending codes and stored codes not lighting it are left out of the list (and the estimate) and only counted.
+     Pending codes stay listed (they turn the light on if the fault comes back). Stored codes not lighting it are left
+     out of the list (and the estimate) and only counted in one note.
      Permanent codes with the light off still show: the light was on and someone cleared it. */
   function assess(r, enteredMiles, opts = {}) {
     const F = [];
