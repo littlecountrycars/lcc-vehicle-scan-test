@@ -270,9 +270,11 @@ async function laneTrouble(browser, base) {
   await page.goto(base);
   await page.waitForSelector('#splash', { state: 'detached', timeout: 6000 });
   ok((await page.$$('#hist li')).length === 1, 'an Auction scan saved before tonight still lists in Recents');
-  await page.click('#hist li .histopen'); await page.waitForSelector('#sumDlg[open]');
-  ok(/P0171/.test(await page.textContent('#sumBody')), 'and its summary opens');
-  await page.click('#sumClose');
+  await page.click('#hist li .histopen'); await page.waitForSelector('#sumDlg[open]', { timeout: 5000 }).catch(() => {});
+  const sumOpen = await page.isVisible('#sumDlg');
+  ok(sumOpen && /P0171/.test(await page.textContent('#sumBody')), 'and its summary opens' + (errors.length ? ': ' + errors.join(' | ') : ''));
+  if (sumOpen) await page.click('#sumClose');
+  errors.length = 0;
 
   // Scanner drops while it's reading the codes
   await page.click('#demoBtn');
