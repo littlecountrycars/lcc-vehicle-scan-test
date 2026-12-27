@@ -977,7 +977,7 @@
     const F = []; const add = (sev, title, detail) => F.push({ sev, title, detail: detail || '' });
     const s = rec.scan || {}, st = s.status;
     const recent = (s.distSinceClearMi != null && s.distSinceClearMi < 60) || (s.warmupsSinceClear != null && s.warmupsSinceClear < 5);
-    const notReady = st ? st.monitors.filter((m) => !m.complete) : [];
+    const notReady = st ? (st.monitors || []).filter((m) => !m.complete) : [];
     if (recent) add(notReady.length >= 2 ? 'hard' : 'soft', 'Codes cleared recently',
       [s.distSinceClearMi != null ? s.distSinceClearMi + ' mi' : '', s.warmupsSinceClear != null ? s.warmupsSinceClear + ' warm-ups' : ''].filter(Boolean).join(', ') + ' since the last reset. Problems may be hidden.');
     if (notReady.length >= 2) add('soft', notReady.length + ' self-tests not finished', notReady.map((m) => m.name).join(', '));

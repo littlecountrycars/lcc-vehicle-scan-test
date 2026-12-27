@@ -264,7 +264,7 @@ async function laneTrouble(browser, base) {
   await page.goto(base + 'tests/blank.html');
   await page.evaluate(() => {
     localStorage.setItem('lccVS.history', JSON.stringify([{ id: 'old1', mode: 'auction', at: new Date(Date.now() - 3600e3).toISOString(), vin: '1FTEW1EG0HKA00001', stock: '412', miles: 120000,
-      assessment: { overall: 'watch', findings: [{ level: 'watch', code: 'P0171', title: 'P0171 \u2014 System too lean (bank 1)', detail: '' }] }, scan: { stored: ['P0171'], pending: [], status: { mil: true } } }]));
+      assessment: { overall: 'watch', findings: [{ level: 'watch', code: 'P0171', title: 'P0171 \u2014 System too lean (bank 1)', detail: '' }] }, scan: { stored: ['P0171'], pending: [], status: { mil: true, monitors: [{ name: 'Catalyst', complete: true }] } } }]));
     localStorage.setItem('lccVS.mode', JSON.stringify('auction'));
   });
   await page.goto(base);
