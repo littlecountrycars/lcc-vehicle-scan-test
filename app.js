@@ -1014,7 +1014,7 @@
       b.onclick = () => { ul.classList.add('all'); li.remove(); }; li.appendChild(b); ul.appendChild(li);
     }
     show($('callBid'), !!c.mb);
-    show($('callFees'), !!(c.mb && M.feesReminder && !per().fees));
+    show($('callFees'), !!(M.feesReminder && !per().fees));
     sayCall(c);
     show($('scoutCallBtn'), !!M.scout && !c.mb);
     if (c.mb) $('callBidAmt').textContent = c.mb.bid > 0 ? money(c.mb.bid) : 'None';

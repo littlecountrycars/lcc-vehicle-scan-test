@@ -138,7 +138,7 @@ body.compact #callCard { order: -1; }
 /* Auction call card extras: run-sheet photo, read-out button, fees reminder; lane list controls */
 .calltools { display: flex; gap: 6px; margin-left: auto; }
 #sayBtn[aria-pressed="true"] { background: var(--lcc-orange); border-color: var(--lcc-orange); color: #000; }
-.callphoto { width: 100%; max-height: 180px; object-fit: cover; border-radius: 10px; margin-top: 8px; cursor: zoom-in; }
+.callphoto { width: 100%; max-height: 120px; object-fit: cover; border-radius: 10px; margin-top: 8px; cursor: zoom-in; }
 .callphoto.big { max-height: none; object-fit: contain; cursor: zoom-out; }
 .feesnote { margin: 8px 0 0; font-size: 14px; color: var(--muted); }
 .lanebar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
@@ -383,7 +383,7 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
       <ul id="checksList" class="findings" style="margin-top:6px"></ul>
     </div>
     <div id="callPrice"></div>
-    <p id="callFees" class="feesnote hidden"><span>Buyer fee and transport are $0, so this max bid is high by whatever they cost.</span> <button id="feesBtn" type="button" class="why">Set them</button></p>
+    <p id="callFees" class="feesnote hidden"><span>Buyer fee and transport are $0 in Settings, so the max bid comes out high by whatever they cost.</span> <button id="feesBtn" type="button" class="why">Set them</button></p>
     <div id="callBid" class="bidline hidden"><span id="callBidLabel">Max bid</span><span id="callBidAmt" class="kpi"></span></div>
     <p id="callEquity" class="muted small hidden" style="margin:6px 0 0"></p>
     <div class="row" style="margin-top:12px">
