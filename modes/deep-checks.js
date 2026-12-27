@@ -37,6 +37,36 @@
   // Ford: bank 1 is cylinders 1 to half, bank 2 the rest (V8: 1-4 / 5-8, V6: 1-3 / 4-6)
   const bankOf = (cyl, n) => (n >= 6 && cyl > n / 2 ? 2 : 1);
 
+  /* ---------- worth checking on this engine (Ford bulletins) ----------
+     Only items with a published source, checked Dec 27, 2026. Each is "worth a look", never a fault found:
+     a bulletin means Ford has a repair for a complaint some trucks get, not that this truck has it.
+     Recalls aren't listed here: they're free at a Ford dealer and don't change what a truck is worth, and the
+     vehicle card already links to NHTSA's open-recall check for the VIN.
+     - Ford TSB 24-2098, NHTSA 10252672 (Mar 2024, replaces 23-2330): 2015-17 F-150 2.7L EcoBoost oil pan RTV seal
+       leak; later-style pan.
+     - Ford TSB 21N03, NHTSA 10189762 (Mar 2021): 2017-20 F-150 3.5L EcoBoost cam phaser rattle at start after
+       sitting, or knock at warm idle; phaser replacement.
+     - Ford TSB 19-2365, NHTSA 10169811 (Dec 2019): 2018-20 F-150 5.0L oil use over 1 qt in 3,000 mi with no leaks;
+       PCM reprogram, new dipstick, oil change.
+     - Ford TSB 21-2315, NHTSA 10201905 (Sep 2021): 2017-20 F-150 10R80 harsh engagement, harsh or delayed shifts,
+       may set P0751 / P2700 / P0729; valve body overhaul and/or adaptive relearn. */
+  const KNOWN = [
+    { id: 't242098', from: 2015, to: 2017, disp: '2.7', title: 'Oil pan seal leak',
+      detail: 'Look under the engine for oil. Ford\u2019s fix is a newer-style oil pan.', src: 'Ford bulletin 24-2098, Mar 2024' },
+    { id: 't21n03', from: 2017, to: 2020, disp: '3.5', turbo: true, title: 'Cam phaser rattle',
+      detail: 'A rattle at start after it sat, or a knock at warm idle. Ford\u2019s fix is new cam phasers.', src: 'Ford bulletin 21N03, Mar 2021' },
+    { id: 't192365', from: 2018, to: 2020, disp: '5.0', title: 'Oil use',
+      detail: 'Over a quart in 3,000 miles with no leaks. Check the dipstick. Ford\u2019s fix is a software update and a new dipstick.', src: 'Ford bulletin 19-2365, Dec 2019' },
+    { id: 't212315', from: 2017, to: 2020, gears: 10, codes: ['P0751', 'P2700', 'P0729'], title: '10-speed harsh or late shifts',
+      detail: 'Ford\u2019s fix is a relearn drive or a valve body overhaul.', src: 'Ford bulletin 21-2315, Sep 2021' },
+  ];
+  function knownFor(rec, e, gears) {
+    if (!e.f150 || !e.year || e.raptor) return [];
+    const codes = new Set([...((rec.scan && rec.scan.stored) || []), ...((rec.scan && rec.scan.pending) || [])]);
+    return KNOWN.filter((k) => e.year >= k.from && e.year <= k.to && (!k.disp || k.disp === e.disp) && (k.turbo == null || e.turbo === k.turbo) && (!k.gears || gears === k.gears))
+      .map((k) => ({ ...k, hit: (k.codes || []).filter((c) => codes.has(c)) }));
+  }
+
   /* ---------- 6- or 10-speed ---------- */
   // F-150: 2015-16 all 6-speed; 2017 10-speed only on the 3.5 EcoBoost (and Raptor); 2018-20 10-speed except the
   // 3.3 V6 (6-speed); 2021+ all 10-speed.
@@ -291,6 +321,15 @@
         ask: { q: 'Harsh shift?', options: [['yes', 'Yes, harsh'], ['no', 'Smooth']] } });
       if (a === 'yes') flags.push({ sev: 'soft', title: 'Harsh shifts on a 10-speed', detail: 'Software update and relearn first; valve body if that doesn\u2019t fix it.' });
     }
+    // Worth checking on this engine: one folded line; a bulletin whose codes are stored comes up front
+    const kn = knownFor(rec, e, t.gears);
+    if (kn.length) {
+      const hit = kn.filter((k) => k.hit.length);
+      items.push({ id: 'known', level: hit.length ? 'watch' : 'info',
+        title: hit.length ? hit.map((k) => k.hit.join(', ') + ' matches ' + k.src.replace(/, \w+ \d{4}$/, '')).join('; ')
+          : 'Worth checking on a ' + e.year + (e.name ? ' ' + e.name : '') + ': ' + kn.map((k) => k.title.toLowerCase()).join('; '),
+        detail: kn.map((k) => k.title + '. ' + k.detail + ' (' + k.src + ')').join(' '), known: true });
+    }
     // How fast the scanner read on the drive
     if (k.rate != null) {
       const slow = k.rate < 2.5;
@@ -300,6 +339,6 @@
   }
 
   // For tests (node): the pure parts
-  hooks._test = { engineOf, transRule, gearsFromDrive, misfireCause, delta, revs };
+  hooks._test = { knownFor, KNOWN, engineOf, transRule, gearsFromDrive, misfireCause, delta, revs };
   for (const m of Object.values(MODES)) if (m.deepChecks) m.checks = hooks;
 })();

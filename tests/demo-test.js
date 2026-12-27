@@ -140,6 +140,7 @@ async function runMode(browser, base, mode) {
     ok(/cylinder 3/.test(checks), 'Auction checks name the misfiring cylinder: ' + ((checks.match(/[^.]*cylinder 3[^.(]*/) || [''])[0]).trim());
     ok(!/Suspected dead cylinder/.test(checks), 'demo misfire (worse under load) is not called a dead cylinder');
     ok(/Done/i.test(await page.textContent('#stageText')), 'status after the drive: ' + await page.textContent('#stageText'));
+    ok(await page.$eval('#stageBar', (e) => e.classList.contains('tap')) && /next truck/.test(await page.textContent('#stageSub')), 'after Done, the bottom bar is a big Next truck button');
   }
   }
 
@@ -246,6 +247,93 @@ async function buyingRules(browser, base, mode) {
   await ctx.close();
 }
 
+// Auction on a busy lane: an old saved scan, a scanner drop mid-read, a VIN the lookup doesn't know, trucks back to
+// back, a truck with no VIN, and the phone's storage filling up
+async function laneTrouble(browser, base) {
+  console.log('\nAuction lane trouble (demo truck)');
+  const ctx = await browser.newContext({ viewport: { width: 412, height: 900 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  await page.route('https://api.monday.com/**', (r) => r.abort());
+  await page.route(/DecodeVinValues/, (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ Results: [{ ModelYear: '', ErrorCode: '11', ErrorText: '11 - Incorrect Model Year' }] }) }));
+  await page.route(/api\.nhtsa\.gov|fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
+  page.on('pageerror', (e) => errors.push(e.message + ' @ ' + String(e.stack || '').split('\n').slice(1, 3).join(' ')));
+  await page.addInitScript(() => {
+    const w = setInterval(() => { if (!window.OBD) return; clearInterval(w);
+      const o = window.OBD.DemoTransport.prototype.open; window.OBD.DemoTransport.prototype.open = function () { window.__demo = this; return o.call(this); }; }, 5);
+  });
+  // An Auction scan saved by the version before Dec 27 (no outcome, photo or checks fields)
+  await page.goto(base + 'tests/blank.html');
+  await page.evaluate(() => {
+    localStorage.setItem('lccVS.history', JSON.stringify([{ id: 'old1', mode: 'auction', at: new Date(Date.now() - 3600e3).toISOString(), vin: '1FTEW1EG0HKA00001', stock: '412', miles: 120000,
+      assessment: { overall: 'watch', findings: [{ level: 'watch', code: 'P0171', title: 'P0171 \u2014 System too lean (bank 1)', detail: '' }] }, scan: { stored: ['P0171'], pending: [], status: { mil: true, monitors: [{ name: 'Catalyst', complete: true }] } } }]));
+    localStorage.setItem('lccVS.mode', JSON.stringify('auction'));
+  });
+  await page.goto(base);
+  await page.waitForSelector('#splash', { state: 'detached', timeout: 6000 });
+  ok((await page.$$('#hist li')).length === 1, 'an Auction scan saved before tonight still lists in Recents');
+  await page.click('#hist li .histopen'); await page.waitForSelector('#sumDlg[open]', { timeout: 5000 }).catch(() => {});
+  const sumOpen = await page.isVisible('#sumDlg');
+  ok(sumOpen && /P0171/.test(await page.textContent('#sumBody')), 'and its summary opens' + (errors.length ? ': ' + errors.join(' | ') : ''));
+  if (sumOpen) await page.click('#sumClose');
+  errors.length = 0;
+
+  // Scanner drops while it's reading the codes
+  await page.click('#demoBtn');
+  await page.waitForFunction(() => /Reading (check engine|trouble codes)/.test(document.querySelector('#scanStep').textContent), null, { timeout: 60000 });
+  await page.evaluate(() => window.__demo.drop());
+  await page.waitForFunction(() => /Lost the scanner/.test(document.querySelector('#connectMsg').textContent), null, { timeout: 20000 });
+  ok(await page.isVisible('#connectMsg'), 'scanner drop mid-read says so where Connect is: ' + await page.textContent('#connectMsg'));
+  ok(await page.isVisible('#connectBtn'), 'Connect scanner is back on screen');
+  await page.click('#demoBtn');
+  await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
+  ok(/Auction/i.test(await page.textContent('#modeTitle')), 'reconnecting reads the truck again, straight into Auction');
+  await page.waitForTimeout(500);
+  ok(/VIN not found/.test(await page.textContent('#vehName')), 'a VIN the lookup doesn\u2019t know: says so, scan carries on: ' + await page.textContent('#vehName'));
+
+  // Truck 1: sale price, photo, Passed; then the next truck
+  await page.fill('#salePrice', '30000');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP4z8CAFWEXHbQSACj/P8Fu7N9hAAAAAElFTkSuQmCC', 'base64');
+  await page.setInputFiles('#photoIn', { name: 'run-sheet.png', mimeType: 'image/png', buffer: png });
+  await page.waitForSelector('#callPhoto:not(.hidden)', { timeout: 5000 }).catch(() => {});
+  await page.click('#passedBtn'); await page.waitForTimeout(200);
+  await page.click('#nextTop'); await page.waitForTimeout(300);
+  // Truck 2: a different VIN, read right after
+  await page.evaluate(() => { window.OBD.DEMO_TRUCK['0902'] = '014\r0: 49 02 01 31 46 54\r1: 45 57 31 45 50 34 4A\r2: 46 44 30 30 30 37 37'; });
+  await page.click('#rescanBtn');
+  await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
+  await page.waitForTimeout(300);
+  ok(/JFD00077/.test(await page.textContent('#vehFacts')), 'back to back: the second truck reads its own VIN');
+  ok((await page.inputValue('#salePrice')) === '' && !(await page.isVisible('#callPhoto')) && !/Passed|Bought/.test(await page.textContent('#outcomeText')),
+    'nothing carries over from the first truck (sale price, photo, Passed)');
+  ok(!/Scanned before/.test(await page.textContent('#codeLines')), 'a different truck isn\u2019t called a rescan');
+  const rows = await page.$$eval('#hist li', (l) => l.map((x) => x.textContent));
+  ok(rows.length === 3 && rows.some((r) => /Passed/.test(r)), 'Recents: the old scan and both trucks, first one marked Passed (' + rows.length + ' rows)');
+  // Truck 3: the truck doesn't give its VIN
+  await page.click('#nextTop'); await page.waitForTimeout(300);
+  await page.evaluate(() => { window.OBD.DEMO_TRUCK['0902'] = 'NO DATA'; });
+  await page.click('#rescanBtn');
+  await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
+  ok(/Couldn.t read the VIN/.test(await page.textContent('#autoNote')), 'no VIN from the truck: asks to note it from the dash');
+  ok((await page.$$('#hist li')).length === 4, 'a truck with no VIN gets its own row, not merged with another');
+
+  // Phone storage fills up: the oldest scans go to make room, and it says so; if even this one won't fit, it says that
+  await page.evaluate(() => {
+    const real = Storage.prototype.setItem, lim = localStorage.getItem('lccVS.history').length * 0.7;
+    window.__full = lim;
+    Storage.prototype.setItem = function (k, v) { if (/history/.test(k) && String(v).length > window.__full) throw new DOMException('full', 'QuotaExceededError'); return real.call(this, k, v); };
+  });
+  await page.click('#passedBtn'); await page.waitForTimeout(200);
+  const t1 = await page.textContent('#toast');
+  const h1 = await page.evaluate(() => JSON.parse(localStorage.getItem('lccVS.history')));
+  ok(/oldest saved scan/.test(t1) && h1[0].outcome && h1[0].outcome.kind === 'passed' && h1.length < 5, 'storage full: oldest scans removed, this one saved: ' + t1);
+  await page.evaluate(() => { window.__full = 10; });
+  await page.click('#boughtBtn'); await page.waitForTimeout(200);
+  ok(/couldn.t be saved/.test(await page.textContent('#toast')), 'storage completely full: says the scan couldn\u2019t be saved: ' + await page.textContent('#toast'));
+  ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
+  await ctx.close();
+}
+
 async function migration(browser, base) {
   console.log('\nmigration from the old apps');
   const ctx = await browser.newContext();
@@ -306,6 +394,7 @@ async function testCopy(browser, base) {
     for (const m of (process.env.MODES || 'codes checkin auction trade').split(' ')) await runMode(browser, base, m);
     await buyingRules(browser, base, 'auction');
     await buyingRules(browser, base, 'trade');
+    if (!process.env.MODES || /auction/.test(process.env.MODES)) await laneTrouble(browser, base);
   } catch (e) { console.log('  FAIL ' + e.message); failed++; }
   await browser.close(); server.close();
   console.log(failed ? '\n' + failed + ' check(s) failed' : '\nAll checks passed');

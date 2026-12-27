@@ -122,10 +122,13 @@
 
   // Pretend truck for training and testing: a 2018 F-150 with a misfire and codes cleared recently
   class DemoTransport {
-    constructor(script) { this.name = 'Demo'; this._cb = () => {}; this.script = script || DEMO_TRUCK; }
+    constructor(script) { this.name = 'Demo'; this._cb = () => {}; this.script = script || DEMO_TRUCK; this.device = typeof EventTarget === 'function' ? new EventTarget() : null; }
+    // Practice a scanner drop (tests): writes fail from now on and the app hears the same event a Bluetooth LE drop sends
+    drop() { this.dropped = true; if (this.device) this.device.dispatchEvent(new Event('gattserverdisconnected')); }
     onData(cb) { this._cb = cb; }
     async open() {}
     async write(s) {
+      if (this.dropped) throw new Error('GATT Server is disconnected');
       const cmd = s.trim().toUpperCase().replace(/\s+/g, '');
       if (cmd.startsWith('ATSH')) this.hdr = cmd.slice(4);
       if (cmd === 'ATSP0' || cmd === 'ATSH7DF') this.hdr = null;

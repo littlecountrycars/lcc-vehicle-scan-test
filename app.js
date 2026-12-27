@@ -25,7 +25,7 @@
 
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
-    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
   };
 
   /* Bring over what the two old apps saved on this phone (same website, so same storage).
@@ -443,7 +443,9 @@
       if (go) pick(go);
       return true;
     } catch (e) {
-      const msg = e && e.message === 'NO_ECU'
+      const msg = !transport
+        ? 'The scanner dropped during the read. Tap Connect scanner and it reads the truck again.'
+        : e && e.message === 'NO_ECU'
         ? 'The scanner is connected but the truck didn’t answer. Turn the key to ON or start the truck, wait 5 seconds, and tap Read again.'
         : /timeout/.test((e && e.message) || '')
           ? 'The scanner stopped answering. Unplug it for 5 seconds, plug it back in, reconnect, and it reads again.'
@@ -693,6 +695,9 @@
     const el = $('stageBar'); if (!el) return;
     if (!M.stages || !picked() || !text) { show(el, false); document.body.classList.remove('has-stage'); return; }
     el.className = 'stage ' + (tone || 'wait');
+    const tap = !!(M.nextFromBar && /^Done/.test(text) && !busy);
+    el.classList.toggle('tap', tap); el.onclick = tap ? nextVehicle : null; el.setAttribute('role', tap ? 'button' : 'status');
+    if (tap) sub = (sub ? sub + ' \u00b7 ' : '') + 'Tap here for the next truck';
     if ($('stageText').textContent !== text && !/^Done/.test(text) && !/s left/.test(sub || '')) say(text);   // read-out: each new step once (the call itself is read separately)
     $('stageText').textContent = text; $('stageSub').textContent = sub || ''; show($('stageSub'), !!sub);
     show(el); document.body.classList.add('has-stage');
@@ -727,7 +732,7 @@
     let restUl = null;
     if (rest.length) {
       const fd = document.createElement('details'); fd.className = 'fold';
-      const sm = document.createElement('summary'); sm.textContent = 'More checks '; const n = document.createElement('span'); n.className = 'n'; n.textContent = '(' + rest.length + ', fine)'; sm.appendChild(n);
+      const sm = document.createElement('summary'); sm.textContent = 'More checks '; const n = document.createElement('span'); n.className = 'n'; n.textContent = '(' + rest.length + ')'; sm.appendChild(n);
       restUl = document.createElement('ul'); restUl.className = 'findings'; fd.append(sm, restUl);
       const holder = document.createElement('li'); holder.className = 'foldrow'; holder.appendChild(fd); ul._rest = holder;
     }
@@ -813,7 +818,7 @@
       if (M.compact) { show($('idleLive'), false); $('crankMore').open = false; }   // compact: just the result once it's done
       after();
     } catch (e) {
-      err($('scanErr'), 'Idle check stopped: ' + ((e && e.message) || 'unknown error'));
+      err($('scanErr'), !transport ? 'The scanner dropped during the idle check. Reconnect and run it again.' : 'Idle check stopped: ' + ((e && e.message) || 'unknown error'));
     } finally {
       if (wake) try { wake.release(); } catch (e) {}
       busy = false; setPill(); $('idleBtn').disabled = false; stageNow();
@@ -976,7 +981,7 @@
     const F = []; const add = (sev, title, detail) => F.push({ sev, title, detail: detail || '' });
     const s = rec.scan || {}, st = s.status;
     const recent = (s.distSinceClearMi != null && s.distSinceClearMi < 60) || (s.warmupsSinceClear != null && s.warmupsSinceClear < 5);
-    const notReady = st ? st.monitors.filter((m) => !m.complete) : [];
+    const notReady = st ? (st.monitors || []).filter((m) => !m.complete) : [];
     if (recent) add(notReady.length >= 2 ? 'hard' : 'soft', 'Codes cleared recently',
       [s.distSinceClearMi != null ? s.distSinceClearMi + ' mi' : '', s.warmupsSinceClear != null ? s.warmupsSinceClear + ' warm-ups' : ''].filter(Boolean).join(', ') + ' since the last reset. Problems may be hidden.');
     if (notReady.length >= 2) add('soft', notReady.length + ' self-tests not finished', notReady.map((m) => m.name).join(', '));
@@ -1465,7 +1470,13 @@
     rec = rec || current; if (!rec || !rec.mode) return;
     const h = store.get(LS.hist, []).filter((x) => x.id !== rec.id);
     h.unshift(rec);
-    store.set(LS.hist, keepRecent(h));
+    let k = keepRecent(h), dropped = 0;
+    // Phone storage full: before, the save failed with no word and the scan was lost. Now the oldest saved scans
+    // go (never the one on screen) until it fits, and it says so once.
+    let saved = store.set(LS.hist, k);
+    while (!saved && k.length > 1) { const n = Math.max(1, Math.floor(k.length / 4)); k = k.slice(0, k.length - n); dropped += n; saved = store.set(LS.hist, k); }
+    if (!saved) toast('Phone storage is full, so this scan couldn\u2019t be saved. Free up space on the phone.');
+    else if (dropped) toast('Phone storage was full, so the ' + dropped + ' oldest saved scan' + (dropped > 1 ? 's were' : ' was') + ' removed to save this one.');
     renderHist();
   }
   function purgeOld() { const h = store.get(LS.hist, []), k = keepRecent(h); if (k.length !== h.length) store.set(LS.hist, k); prunePhotos(); }
