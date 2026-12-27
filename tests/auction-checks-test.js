@@ -64,5 +64,18 @@ ok(/Coil or plug on cylinder 3/.test(r.title) && !r.flag, 'some at idle, far wor
 r = cause(scene('5.0', zero, zero, zero));
 ok(r.level === 'good', 'no misfires: good');
 
+console.log('\nauction checks: worth checking on this engine (sourced bulletins and recalls only)');
+const kn = (rec, gears) => T.knownFor(Object.assign({ scan: { stored: [], pending: [] } }, rec), T.engineOf(rec), gears).map((k) => k.id);
+ok(T.KNOWN.every((k) => /^Ford bulletin \S+, \w{3} \d{4}$/.test(k.src)), 'every item names its bulletin or recall and a date');
+ok(JSON.stringify(kn(truck(2019, '5.0L V8'), 10)) === '["t192365","t212315"]', '2019 5.0 10-speed: oil use + 10-speed shifts');
+ok(JSON.stringify(kn(truck(2016, '2.7L V6', { turbo: 'Yes' }), 6)) === '["t242098"]', '2016 2.7: oil pan leak only');
+ok(JSON.stringify(kn(truck(2017, '3.5L V6', { turbo: 'Yes' }), 10)) === '["t21n03","t212315"]', '2017 3.5 EcoBoost: cam phasers + 10-speed');
+ok(kn(truck(2017, '5.0L V8'), 6).length === 0, '2017 5.0 6-speed: nothing');
+ok(kn(truck(2014, '5.0L V8'), 6).length === 0, '2014 5.0: nothing (recalls stay with the VIN recall link)');
+ok(kn({ decoded: { year: '2019', make: 'FORD', model: 'F-150', trim: 'Raptor', engine: '3.5L V6' } }, 10).length === 0, 'Raptor: left out (different engine)');
+ok(kn({ decoded: { year: '2019', make: 'RAM', model: '1500', engine: '5.7L V8' } }, 8).length === 0, 'not an F-150: nothing');
+const hit = T.knownFor({ scan: { stored: ['P0751'], pending: [] } }, T.engineOf(truck(2019, '5.0L V8')), 10).find((k) => k.id === 't212315');
+ok(hit && hit.hit.join() === 'P0751', 'a stored P0751 on a 10-speed matches bulletin 21-2315');
+
 if (require.main === module) { console.log(failed ? '\n' + failed + ' FAILED' : '\nall passed'); process.exit(failed ? 1 : 0); }
 module.exports = () => failed;
