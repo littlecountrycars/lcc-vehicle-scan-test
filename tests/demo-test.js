@@ -185,6 +185,10 @@ async function runMode(browser, base, mode) {
     await page.waitForTimeout(300);
     const rows = await page.$$eval('#hist li', (l) => l.map((x) => x.textContent));
     ok(rows.length === 1 && /2 scans/.test(rows[0]), 'Recents: one row for the same truck scanned twice: ' + (rows[0] || '').replace(/\s+/g, ' ').slice(0, 80));
+    await page.click('#passedBtn'); await page.waitForTimeout(200);
+    ok(/Passed/.test(await page.textContent('#outcomeText')) && /Passed/.test(await page.textContent('#hist')), 'Passed is kept with the appraisal and shows in Recents');
+    await page.click('#boughtBtn'); await page.fill('#paidAmt', '21000'); await page.click('#paidSave'); await page.waitForTimeout(200);
+    ok(/Bought \$21,000/.test(await page.textContent('#hist')) && !(await page.isVisible('#handoffBtn')), 'Bought with what was paid shows in Recents; Check-In hand-off stays switched off');
     ok(await page.isVisible('#laneBar'), 'lane list: today only, sort and compare controls');
     await page.selectOption('#histSort', 'best'); await page.click('#compareBtn');
     ok(await page.$eval('#hist', (e) => e.classList.contains('picking')), 'compare: tap two rows to see them side by side');

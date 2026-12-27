@@ -61,6 +61,8 @@
   readOut: true,          // speaker button: reads the call, top reasons and max bid aloud (earbuds), and each step
   runSheetPhoto: true,    // camera button: a photo of the run sheet kept with the appraisal on the phone
   laneList: true,         // Recents: today only, sort by best call or lane #, compare two side by side
+  outcomes: true,         // Bought it / Passed buttons under the max bid (what you paid is optional); shows in Recents
+  handoff: false,         // 'Send this scan to Check-In' on a bought truck (docs/auction-to-checkin.md); off until Dylan answers its two questions
   // Engine codes: list only the ones turning on the check engine light (Jonathan, Dec 18: "I don't really want to
   // know about codes that are stored but won't throw a check engine light"). Others are only counted in one line.
   // Walk away rules (camshaft, transmission codes) still look at every code. Set false to list them all again.
