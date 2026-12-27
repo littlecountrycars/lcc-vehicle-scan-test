@@ -53,6 +53,14 @@
   autoSteps: true,
   // No parts-store links (AutoZone, Advance, Snap-on): those are for Check-In, where Dylan orders parts
   partsLinks: false,
+  // Dec 27 overnight build (Jonathan asked for it; his review list is in the pull request):
+  // a stored module code that "may be old" (ABS, body, etc. not active now) adds no recon line, so it doesn't lower
+  // the max bid; active codes and airbag faults still do. Check-In keeps every line for Dylan.
+  oldModuleCodesInRecon: false,
+  feesReminder: true,     // say so in the call card while buyer fee + transport is $0 in Settings
+  readOut: true,          // speaker button: reads the call, top reasons and max bid aloud (earbuds), and each step
+  runSheetPhoto: true,    // camera button: a photo of the run sheet kept with the appraisal on the phone
+  laneList: true,         // Recents: today only, sort by best call or lane #, compare two side by side
   // Engine codes: list only the ones turning on the check engine light (Jonathan, Dec 18: "I don't really want to
   // know about codes that are stored but won't throw a check engine light"). Others are only counted in one line.
   // Walk away rules (camshaft, transmission codes) still look at every code. Set false to list them all again.

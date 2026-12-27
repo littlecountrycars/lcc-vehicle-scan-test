@@ -100,7 +100,15 @@ async function runMode(browser, base, mode) {
     if (mode === 'auction') {
       ok(!(await page.isVisible('#connectCard')) && !(await page.isVisible('#findings')) && await page.isVisible('#salePrice'), 'compact: scanner card and readings folded away, sale price in the call card');
       ok(await page.isVisible('#healthMore summary'), 'compact: readings one tap away: ' + await page.textContent('#healthMore summary'));
-    } else ok(await page.isVisible('#findings'), 'Trade: long layout unchanged (codes listed open)');
+      ok(await page.isVisible('#callFees'), 'fees reminder shows while buyer fee + transport is $0');
+      ok(await page.isVisible('#sayBtn') && (await page.getAttribute('#sayBtn', 'aria-pressed')) === 'false', 'read-out button shown, off to start');
+      await page.click('#sayBtn'); ok((await page.getAttribute('#sayBtn', 'aria-pressed')) === 'true', 'read-out turns on with one tap');
+      await page.click('#sayBtn'); ok((await page.getAttribute('#sayBtn', 'aria-pressed')) === 'false', 'and off again');
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP4z8CAFWEXHbQSACj/P8Fu7N9hAAAAAElFTkSuQmCC', 'base64');
+      await page.setInputFiles('#photoIn', { name: 'run-sheet.png', mimeType: 'image/png', buffer: png });
+      await page.waitForSelector('#callPhoto:not(.hidden)', { timeout: 5000 }).catch(() => {});
+      ok(await page.isVisible('#callPhoto'), 'run-sheet photo saved and shown in the call card');
+    } else ok(await page.isVisible('#findings') && !(await page.isVisible('#sayBtn')) && !(await page.isVisible('#callFees')) && !(await page.isVisible('#photoBtn')), 'Trade: long layout unchanged, no Auction extras');
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, mode + '-1-picked.png') });
     await page.click('#idleBtn');
     await page.waitForSelector('#idleResult:not(.hidden)', { timeout: 60000 });
@@ -177,6 +185,10 @@ async function runMode(browser, base, mode) {
     await page.waitForTimeout(300);
     const rows = await page.$$eval('#hist li', (l) => l.map((x) => x.textContent));
     ok(rows.length === 1 && /2 scans/.test(rows[0]), 'Recents: one row for the same truck scanned twice: ' + (rows[0] || '').replace(/\s+/g, ' ').slice(0, 80));
+    ok(await page.isVisible('#laneBar'), 'lane list: today only, sort and compare controls');
+    await page.selectOption('#histSort', 'best'); await page.click('#compareBtn');
+    ok(await page.$eval('#hist', (e) => e.classList.contains('picking')), 'compare: tap two rows to see them side by side');
+    await page.click('#compareBtn');
     ok(/Scanned before/.test(await page.textContent('#codeLines')), 'rescan says what changed since the last scan: ' + ((await page.textContent('#codeLines')).match(/Scanned before[^.]*/) || [''])[0]);
   }
   const sent = await page.evaluate(() => window.__sent);
