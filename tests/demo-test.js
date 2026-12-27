@@ -255,7 +255,7 @@ async function laneTrouble(browser, base) {
   await page.route('https://api.monday.com/**', (r) => r.abort());
   await page.route(/DecodeVinValues/, (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ Results: [{ ModelYear: '', ErrorCode: '11', ErrorText: '11 - Incorrect Model Year' }] }) }));
   await page.route(/api\.nhtsa\.gov|fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
-  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('pageerror', (e) => errors.push(e.message + ' @ ' + String(e.stack || '').split('\n').slice(1, 3).join(' ')));
   await page.addInitScript(() => {
     const w = setInterval(() => { if (!window.OBD) return; clearInterval(w);
       const o = window.OBD.DemoTransport.prototype.open; window.OBD.DemoTransport.prototype.open = function () { window.__demo = this; return o.call(this); }; }, 5);
@@ -280,8 +280,8 @@ async function laneTrouble(browser, base) {
   await page.click('#demoBtn');
   await page.waitForFunction(() => /Reading (check engine|trouble codes)/.test(document.querySelector('#scanStep').textContent), null, { timeout: 60000 });
   await page.evaluate(() => window.__demo.drop());
-  await page.waitForSelector('#scanErr:not(.hidden)', { timeout: 20000 });
-  ok(/dropped during the read/.test(await page.textContent('#scanErr')), 'scanner drop mid-read says so in plain words: ' + await page.textContent('#scanErr'));
+  await page.waitForFunction(() => /Lost the scanner/.test(document.querySelector('#connectMsg').textContent), null, { timeout: 20000 });
+  ok(await page.isVisible('#connectMsg'), 'scanner drop mid-read says so where Connect is: ' + await page.textContent('#connectMsg'));
   ok(await page.isVisible('#connectBtn'), 'Connect scanner is back on screen');
   await page.click('#demoBtn');
   await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
