@@ -182,6 +182,7 @@ body.compact #checksList li.showd .cd { display: block; }
 .callcard.good { border-color: var(--good); } .callcard.watch { border-color: var(--lcc-orange); } .callcard.problem { border-color: var(--problem); }
 .call { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .call .word { font-family: var(--font-head); font-size: 44px; line-height: 1; text-transform: uppercase; }
+.call .word.wait { color: var(--muted); } .callcard.wait { border-color: var(--line); }
 .call .word.good { color: var(--good); } .call .word.watch { color: var(--lcc-orange); } .call .word.problem { color: var(--problem); }
 .call .who { color: var(--muted); font-size: 14px; }
 ul.flags { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
@@ -190,6 +191,7 @@ ul.flags li.hard { border-left-color: var(--problem); } ul.flags li.soft { borde
 ul.flags li span { display: block; font-size: 14px; font-weight: 400; color: var(--muted); }
 .bidline { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 2px solid var(--fg); }
 .bidline .kpi { font-size: 36px; }
+body.compact .callcard .bidline { background: var(--surface); border-top: 0; border-radius: 10px; padding: 8px 12px; } body.compact .callcard .bidline #callBidLabel { font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .math { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: 14px; margin-top: 8px; }
 .math span:nth-child(even) { text-align: right; font-variant-numeric: tabular-nums; }
 .math .tot { font-weight: 700; border-top: 1px solid var(--line); padding-top: 4px; }
@@ -382,12 +384,15 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
     <img id="callPhoto" class="callphoto hidden" alt="Run sheet photo">
     <p id="callWhy" style="margin:6px 0 0"></p>
     <ul id="flags" class="flags"></ul>
+    <p id="callList" class="feesnote hidden"></p>
+    <div id="callBid" class="bidline hidden"><span id="callBidLabel">Max bid</span><span id="callBidAmt" class="kpi"></span></div>
+    <p id="callMath" class="muted small hidden" style="margin:4px 0 0"></p>
+    <div id="callPrice"></div>
+    <p id="callFees" class="feesnote hidden"><span>Buyer fee and transport are $0 in Settings, so the max bid comes out high by whatever they cost.</span> <button id="feesBtn" type="button" class="why">Set them</button></p>
+    <div id="callCodes" class="hidden" style="margin-top:10px"><span class="muted small">Codes on this truck, read just now</span> <span id="callCodesNone" class="small"></span></div>
     <div id="checksBox" class="hidden" style="margin-top:12px">
       <span id="checksBoxTitle" class="muted small">Auction checks</span>
     </div>
-    <div id="callPrice"></div>
-    <p id="callFees" class="feesnote hidden"><span>Buyer fee and transport are $0 in Settings, so the max bid comes out high by whatever they cost.</span> <button id="feesBtn" type="button" class="why">Set them</button></p>
-    <div id="callBid" class="bidline hidden"><span id="callBidLabel">Max bid</span><span id="callBidAmt" class="kpi"></span></div>
     <div id="outcomeBox" class="outcome hidden">
       <div class="row"><button id="boughtBtn" type="button" class="btn" style="flex:1">Bought it</button><button id="passedBtn" type="button" class="btn" style="flex:1">Passed</button></div>
       <div id="paidRow" class="row hidden" style="margin-top:8px"><input id="paidAmt" type="number" inputmode="numeric" placeholder="What you paid (optional)" style="flex:1; min-width:0"><button id="paidSave" type="button" class="btn dark">Save</button></div>
@@ -408,7 +413,7 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
   </section>
 
   <section id="resultCard" class="card hidden">
-    <h2>Health</h2>
+    <h2 id="resultTitle">Health</h2>
     <div id="verdict" class="verdict"></div>
     <ul id="codeLines" class="findings hidden" style="margin:8px 0"></ul>
     <details id="healthMore" class="fold" open><summary>Codes, readings and self-tests</summary>
@@ -540,6 +545,7 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
   <section id="histCard" class="card hidden">
     <h2 id="histTitle">Recent scans</h2>
     <p id="keepNote" class="muted small" style="margin:0 0 8px"></p>
+    <p id="listLine" class="muted small hidden" data-modes="auction" style="margin:0 0 6px"></p>
     <div id="laneBar" class="lanebar hidden" data-modes="auction">
       <label class="check"><input id="todayOnly" type="checkbox" checked><span>Today only</span></label>
       <select id="histSort" class="sel" aria-label="Sort"><option value="new">Newest first</option><option value="best">Best call, then highest max bid</option><option value="lane">Lane / run #</option></select>
@@ -586,6 +592,20 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
       <label class="f"><span id="feesLabel">Buyer fee + transport per vehicle</span><input id="feesTransport" type="number" inputmode="numeric" placeholder="0"></label>
       <label class="f" data-modes="auction">Extra off the max bid for a SuperCab<input id="superCabOff" type="number" inputmode="numeric"></label>
       <label class="check" data-modes="auction"><input id="speakSet" type="checkbox"><span>Read the call out loud (earbuds) when it changes</span></label>
+      <div id="listSet" data-modes="auction" style="display:grid; gap:8px; border-top:1px solid var(--line); padding-top:12px">
+        <b>Auction lists</b>
+        <span id="listStatus" class="muted small"></span>
+        <div class="row"><button id="listSetup" type="button" class="btn" style="flex:1">Set up this phone</button><button id="listCheck" type="button" class="btn" style="flex:1">Check for a new list</button></div>
+        <div id="listCodeBox" class="hidden" style="display:grid; gap:6px">
+          <span class="muted small">This phone's code. Send it to Claude once; it can only lock lists for this phone, never open them, so it's safe to send.</span>
+          <textarea id="listCode" readonly rows="3" style="font-family:monospace; font-size:12px"></textarea>
+          <button id="listCopy" type="button" class="btn">Copy code</button>
+        </div>
+        <details class="fold"><summary>Paste a list instead</summary>
+          <textarea id="listPaste" rows="4" placeholder="vin,miles,retail,lane,notes"></textarea>
+          <div class="row" style="margin-top:6px"><button id="listLoad" type="button" class="btn" style="flex:1">Load pasted list</button><button id="listClear" type="button" class="btn link">Clear the list from this phone</button></div>
+        </details>
+      </div>
       <span id="mathNote" class="muted small"></span>
     </div>
     <label class="f"><span id="keepLabel">Keep saved scans on this phone</span>
@@ -603,6 +623,7 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
 <script src="modes/codes.js"></script>
 <script src="modes/checkin.js"></script>
 <script src="modes/auction.js"></script>
+<script src="modes/auction-list.js"></script>
 <script src="modes/trade.js"></script>
 <script src="modes/deep-checks.js"></script>
 <script src="app.js"></script>

@@ -32,7 +32,8 @@
     let turbo = /yes/i.test(d.turbo || '') ? true : /no/i.test(d.turbo || '') ? false : null;
     if (turbo == null && f150 && disp === '3.5') turbo = vin[7] === 'G' ? true : vin[7] === '8' ? false : null;
     if (disp === '2.7' && f150) turbo = true;
-    return { year, disp, cyl, f150, raptor, turbo, name: [disp ? disp + 'L' : '', turbo ? 'EcoBoost' : '', cyl ? 'V' + cyl : ''].filter(Boolean).join(' ') };
+    const manual = /manual|standard/i.test(d.trans || '');
+    return { year, disp, cyl, f150, raptor, turbo, manual, name: [disp ? disp + 'L' : '', turbo ? 'EcoBoost' : '', cyl ? 'V' + cyl : ''].filter(Boolean).join(' ') };
   }
   // Ford: bank 1 is cylinders 1 to half, bank 2 the rest (V8: 1-4 / 5-8, V6: 1-3 / 4-6)
   const bankOf = (cyl, n) => (n >= 6 && cyl > n / 2 ? 2 : 1);
@@ -281,7 +282,8 @@
     if (!rec || !rec.scan) return { items, flags };
     const A = knobs(rec), e = engineOf(rec), t = transInfo(rec), k = rec.auctionChecks || {}, ans = rec.answers || {};
     // Transmission
-    if (t.show) {
+    if (e.manual) items.push({ id: 'trans', level: 'info', title: 'Transmission: manual', detail: 'Shift checks and the hard-shift question don\u2019t apply to a manual. Feel the clutch and gears yourself.' });
+    else if (t.show) {
       const word = t.gears ? t.gears + '-speed' : 'Not known yet';
       let detail = t.src || '';
       if (t.drive && t.drive.verdict && !t.conflict) detail += (detail ? '. ' : '') + Dn(rec) + ' agrees (' + t.drive.why + ').';
@@ -289,7 +291,7 @@
       else if (!t.drive) detail += (detail ? '. ' : '') + (t.gears ? 'The ' + dn(rec) + ' double-checks it.' : 'Accelerate firmly to 35\u201345 mph on the ' + dn(rec) + ' and it works it out.');
       if (t.conflict) { detail = 'VIN says ' + t.rule.gears + '-speed (' + t.rule.why + '), but the ' + dn(rec) + ' looked like a ' + t.drive.verdict + '-speed (' + t.drive.why + '). Check the shifter or window sticker.'; }
       // Jonathan: we prefer 6-speeds (our buyers know the 10-speed's problems), so a 6-speed shows as a plus
-      // Only from the lane drive (no year/engine to go on, e.g. the VIN lookup is waiting for signal): a best guess
+      // Only from the test drive (no year/engine to go on, e.g. the VIN lookup is waiting for signal): a best guess
       const guess = !t.rule.gears && !!(t.drive && t.drive.verdict);
       const plus = t.gears === 6 && !t.conflict && !guess;
       items.push({ id: 'trans', level: t.conflict || guess ? 'watch' : plus ? 'good' : t.gears ? 'info' : 'watch', big: true, title: 'Transmission: ' + (guess ? 'probably ' : '') + word + (guess ? ' (' + dn(rec) + ' only; check the window sticker)' : plus ? ' (a plus: what our buyers want)' : ''), detail });
@@ -310,8 +312,8 @@
       items.push(it);
       if (a === 'yes') flags.push({ sev: A.rattleFlag === 'hard' ? 'hard' : 'soft', title: 'Start-up rattle (cam phasers / timing chain)', detail: '$2,000\u2013$3,500 if it\u2019s the phasers and chain.' });
     }
-    // 10-speed lane drive
-    if (t.gears === 10 && k.drive) {
+    // 10-speed test drive
+    if (t.gears === 10 && k.drive && !e.manual) {
       const dr = k.drive;
       const reached = dr.maxGear ? ord(dr.maxGear) + ' gear (transmission\u2019s own reading)' : dr.plateaus.length ? dr.plateaus.length + ' gears seen' : null;
       if (reached) items.push({ id: 'reached', level: 'info', title: Dn(rec) + ' reached ' + reached, detail: 'Harsh 2\u20133 and 3\u20135 shifts are the 10-speed\u2019s known complaint; the torque converter needs a steady 40+ mph to judge.' });

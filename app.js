@@ -233,6 +233,7 @@
     }
     show($('scoutBtn'), !!M.scout); show($('scoutCallBtn'), !!M.scout);
     syncSay(); show($('sayBtn'), !!M.readOut); show($('photoBtn'), !!M.runSheetPhoto);
+    if (typeof renderListStatus === 'function' && window.LCC_AUCTION_LIST) renderListStatus();
     // Compact modes (Auction): detail folds start closed, and the sale price sits in the call card at the top
     const tight = !!M.compact && picked();
     document.body.classList.toggle('compact', tight);
@@ -282,6 +283,7 @@
     }
     applyMode();
     if (first) lastSaid = '';
+    applyListed(current);
     renderScan(); prepIdle(); renderEstimate(); renderFacts(); renderChecks(); stageNow(); showPhoto(current);
     if (isBid()) { renderBid(); renderCall(); }
     if (isMonday()) lookupMatch();
@@ -306,11 +308,15 @@
     return '';
   }
   /* Connection log: every step and every scanner message, so a failed connect can be copied and sent */
-  const clog = [];
+  // Kept on the phone (last 400 lines, saved every few seconds) so it survives the app closing or crashing
+  const CLOG = P + 'connLog';
+  const clog = (() => { const old = store.get(CLOG, []); return old.length ? [...old.slice(-200), '--- App reopened ' + new Date().toLocaleString() + ' ---'] : []; })();
+  let clogSave = null;
   function connLog(msg) {
     const ts = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
     clog.push(ts + '  ' + msg); if (clog.length > 400) clog.shift();
     const el = $('connLog'); if (el) { el.textContent = clog.join('\n'); el.scrollTop = el.scrollHeight; }
+    if (!clogSave) clogSave = setTimeout(() => { clogSave = null; store.set(CLOG, clog.slice(-400)); }, 3000);
   }
   /* The Veepeak is classic Bluetooth: one app at a time. Another scan app with auto-connect on grabs it first. */
   function explain(e) {
@@ -320,7 +326,13 @@
     if (n === 'SecurityError') return 'Chrome isn\u2019t allowed to use Bluetooth. Android Settings \u2192 Apps \u2192 Chrome \u2192 Permissions \u2192 Nearby devices \u2192 Allow.';
     return m || 'Couldn\u2019t connect.';
   }
-  async function connect(kind) {
+  let connecting = false, resumeRec = null, autoBlind = false, reconnectUntil = 0, reconnectTimer = null;
+  async function connect(kind, opts) {
+    const auto = !!(opts && opts.auto);
+    if (connecting) { if (!auto) toast('Already looking for the scanner\u2026'); return; }
+    if (auto && transport) return;
+    connecting = true;
+    if (!auto) { reconnectUntil = 0; clearTimeout(reconnectTimer); }
     err($('connectErr'), '');
     lastKind = kind;
     let t;
@@ -351,8 +363,13 @@
         connLog('Adapter answered: ' + id);
       }
       transport = t; elm = e2;
-      if (t.port) t.port.addEventListener('disconnect', () => { connLog('Android reported the scanner disconnected'); lost(); });
-      if (t.device) t.device.addEventListener('gattserverdisconnected', () => { connLog('Bluetooth LE scanner disconnected'); lost(); });
+      reconnectUntil = 0; clearTimeout(reconnectTimer);
+      // Only this connection's own drop counts: an older, dead connection finishing up must not cut the new one
+      const mine = (why) => () => { if (transport !== t) return; connLog(why); lost(); };
+      e2.onDead = mine('Scanner stopped answering');
+      if ('onClose' in t) t.onClose = mine('Bluetooth link closed');
+      if (t.port) t.port.addEventListener('disconnect', mine('Android reported the scanner disconnected'));
+      if (t.device) t.device.addEventListener('gattserverdisconnected', mine('Bluetooth LE scanner disconnected'));
       store.set(LS.port, kind);
       connLog('Connected');
       $('helpBox').open = false;
@@ -360,15 +377,34 @@
         ? 'Demo truck connected. Practice scans are marked (demo) and never post to monday.com.'
         : 'Scanner connected.';
       setPill(); updateSetup();
-      readVehicle();
+      // A read that was running when the scanner dropped may still be unwinding: read once it has
+      const go = (n) => { if (transport !== t) return; if (busy && n < 100) setTimeout(() => go(n + 1), 300); else readVehicle(); };
+      go(0);
     } catch (e) {
       connLog('Failed: ' + ((e && e.name) || 'Error') + ': ' + ((e && e.message) || e));
       if (t && t.close && !transport) { try { await t.close(); } catch (x) {} }
+      if (auto) { $('connectMsg').textContent = 'Looking for the scanner\u2026 Plug it in with the key on, or tap Connect scanner.'; return; }
       if (e && e.name === 'NotFoundError') { $('connectMsg').textContent = 'No scanner picked. If the Veepeak isn\u2019t in the list, pair it in Android Bluetooth settings first.'; return; }
       $('connectMsg').textContent = 'Plug the scanner in, turn the key to ON (or start the truck), then connect. If it keeps failing, tap Pick a different scanner and choose OBDII.';
       err($('connectErr'), explain(e));
       $('helpBox').open = true;
-    }
+    } finally { connecting = false; }
+  }
+  /* Auction: find the scanner the phone already allowed, with no tap (classic Bluetooth only; the first pairing still
+     needs Connect scanner). Keeps trying every few seconds until `until`, then stops; a tap on Connect takes over. */
+  async function autoConnect(ms) {
+    if (!OBD.SerialTransport.supported() || !/^(serial|choose)$/.test(store.get(LS.port, ''))) return;
+    let ports = []; try { ports = await navigator.serial.getPorts(); } catch (e) {}
+    if (!ports.length) return;
+    reconnectUntil = Math.max(reconnectUntil, Date.now() + ms);
+    const tryOnce = async () => {
+      clearTimeout(reconnectTimer);
+      if (transport || !reconnectUntil || Date.now() > reconnectUntil) { if (!transport && reconnectUntil) $('connectMsg').textContent = 'Couldn\u2019t find the scanner. Plug it in with the key on, then tap Connect scanner.'; reconnectUntil = 0; return; }
+      if (!connecting && document.visibilityState !== 'hidden') { connLog('Looking for the scanner by itself'); await connect('serial', { auto: true }); }
+      if (!transport) reconnectTimer = setTimeout(tryOnce, 4000);
+    };
+    $('connectMsg').textContent = 'Looking for the scanner\u2026';
+    tryOnce();
   }
   async function disconnect() {
     const t = transport; transport = null; elm = null; setPill();
@@ -377,9 +413,15 @@
   }
   function lost() {
     if (!transport) return;
+    const t = transport;
     transport = null; elm = null; setPill();
     if (driveAbort) driveAbort.abort();   // a drive loop with no scanner would spin
+    try { t.close(); } catch (e) {}
+    if (current && picked()) { resumeRec = current; keepFields(); saveHist(); }   // keep what was read; same truck picks up here
+    store.set(CLOG, clog.slice(-400));
     $('connectMsg').textContent = 'Lost the scanner. Check it\u2019s still plugged in, then tap Connect.';
+    if (M.autoConnect && /^(serial|choose)$/.test(store.get(LS.port, ''))) reconnectUntil = Date.now() + 180000;   // so the bar says it's looking
+    if (M.autoConnect) autoConnect(180000);
     renderScreen();
     if (picked()) { stage('Scanner dropped', 'act', 'Tap Connect scanner. What was read so far is saved.'); say('Scanner dropped.'); }
     $('connectCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -420,6 +462,7 @@
     try {
       if (transport.name === 'Demo') OBD.DEMO_TRUCK.demoRunning = false;
       await elm.init(progress);
+      elm.watchDead = true;
       const r = await OBD.runScan(elm, progress);
       if ((r.stored || []).length || (r.status && r.status.mil)) { progress('Reading freeze frame'); r.freeze = await OBD.freezeFrame(elm); }
       r.modules = await OBD.moduleScan(elm, makeOf({ vin: r.vin }), progress);
@@ -435,6 +478,11 @@
         miles ? 'Miles read from the truck’s computer. If the dash is different, type the dash number.' : 'This vehicle doesn’t report mileage. Type it from the dash.'
       ].filter(Boolean).join(' ');
       show($('autoNote'));
+      // Scanner came back on the truck that was on screen when it dropped: carry on with that appraisal
+      const back = resumeRec; resumeRec = null;
+      if (back && back.vin && back.vin === current.vin && !back.demo === !current.demo && Date.now() - new Date(back.at).getTime() < 6 * 3600000) {
+        current = null; resumeAfter = back; return true;
+      }
       if (!current.decoded && !current.demo) current.decoded = vinBasics(current.vin);   // year (and F-150 engine) from the VIN itself, until the lookup answers
       renderVehicle(); renderPick();
       decodeVin(current);
@@ -443,6 +491,7 @@
       if (go) pick(go);
       return true;
     } catch (e) {
+      if (resumeRec === null && current === null && !transport) { /* dropped before the first read finished */ }
       const msg = !transport
         ? 'The scanner dropped during the read. Tap Connect scanner and it reads the truck again.'
         : e && e.message === 'NO_ECU'
@@ -454,8 +503,13 @@
     } finally {
       busy = false; setPill();
       setTimeout(() => show($('scanProgress'), false), 800);
+      if (resumeAfter) { const b = resumeAfter; resumeAfter = null; loadRecord(b); toast('Scanner back on the same truck. Picked up where you left off.'); say('Scanner back.'); }
+      // The mode was picked while the read was still busy, so the step watcher (auto idle and drive) couldn't start
+      // then; start it now. Before Dec 28 nothing did, which is likely why the idle never started by itself on the lot.
+      else if (current && picked()) stageNow();
     }
   }
+  let resumeAfter = null;
   // The facts grid in the vehicle card (also refreshed after a check, without touching the typed fields)
   function renderFacts() {
     if (!current) return;
@@ -495,6 +549,17 @@
     const tight = !!(M.compact && picked()), isCode = (f) => f.since || ((f.code || /Check engine light/.test(f.title)) && f.level !== 'good');
     const d = sinceLast(current), all = d ? [{ level: d.added.length ? 'watch' : 'good', title: sinceWords(d), detail: 'Earlier scans are under Recent, in this truck\u2019s summary.', since: true }, ...a.findings] : a.findings;
     renderFindings($('codeLines'), tight ? all.filter(isCode) : []); show($('codeLines'), tight && all.some(isCode));
+    // Auction: codes sit right under the call, labeled as this truck's; the verdict box that read like a second
+    // answer ("Needs a look") is left out, and the rest is one tap under Readings
+    const inCall = !!(tight && M.codesInCall);
+    const box = $('callCodes'); show(box, inCall); show($('verdict'), !inCall); $('resultTitle').textContent = inCall ? 'Readings' : 'Health';
+    if (inCall) {
+      box.appendChild($('codeLines'));
+      const bag = M.airbagIsNote ? a.findings.filter((f) => f.moduleCode && /Airbag/.test(f.module || '') && f.level !== 'good').map((f) => f.moduleCode) : [];
+      $('callCodesNone').textContent = (all.some(isCode) ? '' : M.engineCodesMilOnly ? 'None lighting the check engine light.' : 'None stored.') +
+        (bag.length ? ' Airbag code noted (' + [...new Set(bag)].join(', ') + '); it doesn\u2019t change the call.' : '');
+    }
+    else if ($('codeLines').parentNode !== $('resultCard')) $('verdict').after($('codeLines'));
     const rest = tight ? all.filter((f) => !isCode(f)) : all;
     renderFindings($('findings'), rest);
     const look = rest.filter((f) => f.level !== 'good').length, bg = rest.find((f) => /background code/.test(f.title));
@@ -583,18 +648,89 @@
   let watching = false;
   async function watchSteps() {
     if (watching || !M.autoSteps) return; watching = true;
-    let still = 0; const rec = current;
+    let still = 0, blind = 0; const rec = current;
     try {
-      while (elm && current === rec && picked() && M.autoSteps && !(rec.idleAssessment && rec.driveAssessment) && !rec.demo) {
+      while (elm && current === rec && picked() && M.autoSteps && !rec.demo) {
         await new Promise((r) => setTimeout(r, 1000));
         if (busy || !elm || current !== rec) { still = 0; continue; }
         const v = await OBD.liveSpeedRpm(elm);
         if (busy || current !== rec) continue;
-        if (v.mph != null && v.mph >= 5 && !rec.driveAssessment) { startDrive({ auto: true }); still = 0; continue; }
+        if (v.rpm == null && v.mph == null) { if (++blind >= 6 && !autoBlind) { autoBlind = true; connLog('Truck isn\u2019t sharing RPM or speed: showing the start buttons'); stageNow(); } continue; }
+        blind = 0;
+        if (!rec.idleAssessment && !rec.driveAssessment && !(v.mph >= 5)) stage(v.rpm > 400 ? 'Engine running: idle check starting' : 'Start the truck', 'act', v.rpm > 400 ? Math.round(v.rpm) + ' RPM in park. Foot off the gas, A/C off.' : 'The idle check starts by itself once it\u2019s running in park.');
+        if (v.mph != null && v.mph >= 5) { startDrive({ auto: true }); still = 0; continue; }
         if (v.rpm > 400 && (v.mph == null || v.mph < 1) && !rec.idleAssessment && !rec.driveAssessment) { if (++still >= 3) { still = 0; runIdle(idleSecs()); } }
         else still = 0;
       }
     } finally { watching = false; }
+  }
+
+  /* ---------- Auction lists (modes/auction-list.js): retail and buy fees, sealed for this phone ---------- */
+  const AL = window.LCC_AUCTION_LIST, LIST = P + 'auctionLists', KEYDB = P.replace('.', '') + '-keys';
+  let alist = AL ? AL.prune(store.get(LIST, null)) : null, listMsg = '';
+  const shortAuction = (a) => String(a || 'auction').replace(/\s*auto auction/i, '').replace(/\s*auction/i, '') || 'auction';
+  const listUrl = () => 'https://raw.githubusercontent.com/littlecountrycars/' + (TEST ? 'lcc-vehicle-scan-test' : 'lcc-vehicle-scan') + '/auction-lists/auction-list.json';
+  function keyDb() { return new Promise((res, rej) => { const r = indexedDB.open(KEYDB, 1); r.onupgradeneeded = () => r.result.createObjectStore('k'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+  async function keyOp(mode, fn) { const db = await keyDb(); return new Promise((res, rej) => { const tx = db.transaction('k', mode), st = tx.objectStore('k'); const q = fn(st); tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error); }); }
+  const getPhoneKey = () => keyOp('readonly', (st) => st.get('phone')).catch(() => null);
+  function saveList(l) { alist = l && AL.count(l) ? l : null; if (alist) store.set(LIST, alist); else localStorage.removeItem(LIST); renderListStatus(); if (current && current.mode) { applyListed(current); if (isBid()) { renderBid(); renderCall(); } } }
+  function listWords() {
+    if (!alist || !AL.count(alist)) return '';
+    const fmt = (d) => new Date(d + 'T12:00:00').toLocaleDateString([], { month: 'short', day: 'numeric' });
+    return 'Auction list: ' + alist.sales.map((s) => shortAuction(s.auction) + ' ' + (s.sale ? fmt(s.sale) : '') + ' (' + (s.trucks || []).length + ')').join(', ') +
+      (alist.updated ? ' \u00b7 updated ' + new Date(alist.updated).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
+  }
+  async function renderListStatus() {
+    if (!AL) return;
+    const k = await getPhoneKey();
+    $('listStatus').textContent = [listWords() || 'No auction list on this phone.', k ? '' : 'This phone isn\u2019t set up yet.', listMsg].filter(Boolean).join(' ');
+    $('listSetup').textContent = k ? 'Show this phone\u2019s code' : 'Set up this phone';
+    const lw = listWords(); $('listLine').textContent = lw; show($('listLine'), !!lw && M.id === 'auction' && !!M.auctionList);
+  }
+  // Fetch the sealed list (when there's signal) and open it with this phone's key; the copy on the phone is used with no signal
+  let listChecked = 0;
+  async function checkList(manual) {
+    if (!AL || !(MODES.auction && MODES.auction.auctionList)) return;
+    if (!navigator.onLine) { if (manual) { listMsg = 'No signal; using the list already on the phone.'; renderListStatus(); } return; }
+    const k = await getPhoneKey(); if (!k) { if (manual) { listMsg = 'Set up this phone first.'; renderListStatus(); } return; }
+    listChecked = Date.now();
+    try {
+      const res = await fetch(listUrl() + '?t=' + Date.now(), { cache: 'no-store' });
+      if (res.status === 404) { listMsg = manual ? 'No list waiting.' : ''; renderListStatus(); return; }
+      const plain = await AL.open(await res.json(), k.pair, k.code);
+      if (!plain) { listMsg = 'The waiting list isn\u2019t sealed for this phone yet.'; renderListStatus(); return; }
+      listMsg = ''; saveList(AL.prune(plain));
+      if (manual) toast(AL.count(alist || {}) ? 'Auction list loaded: ' + AL.count(alist) + ' vehicles.' : 'No vehicles on the list; cleared it from this phone.');
+    } catch (e) { listMsg = manual ? 'Couldn\u2019t get the list: ' + ((e && e.message) || 'error') : ''; renderListStatus(); }
+  }
+  // The truck on screen: is it on the list? Fills the expected sale price with the retail (unless one was typed)
+  function applyListed(rec) {
+    if (!AL || !rec || !modeOf(rec).auctionList) return;
+    const t = AL.find(alist, rec.vin);
+    if (!t) { if (rec.listed && rec.salePrice === rec.listed.retail && !rec.priceTyped) rec.salePrice = null; rec.listed = null; }
+    else {
+      rec.listed = { retail: t.retail, miles: t.miles || null, auction: t.auction, sale: t.sale, lane: t.lane || '', comps: t.comps || null, notes: t.notes || '', fees: t.fees || null };
+      if (t.retail && !rec.priceTyped && !(+rec.salePrice && rec.salePrice !== t.retail)) rec.salePrice = t.retail;
+      if (t.lane && !rec.stockTyped && !rec.stock) rec.stock = String(t.lane);
+    }
+    if (rec === current) $('salePrice').value = rec.salePrice || '';
+  }
+  function renderListed(c) {
+    const L = current && current.listed;
+    const parts = L ? ['On the ' + shortAuction(L.auction) + (L.sale ? ' ' + new Date(L.sale + 'T12:00:00').toLocaleDateString([], { month: 'short', day: 'numeric' }) : '') + ' list',
+      L.lane ? 'lane ' + L.lane : '', 'retail ' + money(L.retail) + (L.comps ? ' from ' + L.comps + ' comps' : '')].filter(Boolean) : [];
+    let warn = '';
+    if (L && L.miles && current.miles && Math.abs(current.miles - L.miles) > 2500) warn = ' The list says ' + (+L.miles).toLocaleString() + ' mi and the truck says ' + (+current.miles).toLocaleString() + ': check the retail.';
+    $('callList').textContent = L ? parts.join(' \u00b7 ') + '.' + warn + (L.notes ? ' ' + L.notes : '') : ''; show($('callList'), !!L);
+    const mb = c && c.mb, sum = $('callMath');
+    if (mb && M.compact) {
+      const bits = [(mb.listed ? 'Retail ' : '') + money(mb.sale), '\u2212 repairs ' + money(mb.recon), '\u2212 profit ' + money(mb.profit)];
+      if (mb.superCab) bits.push('\u2212 SuperCab ' + money(mb.superCab));
+      if (mb.buyFee != null) bits.push('\u2212 buy fee ' + money(mb.buyFee) + (mb.feeEst ? ' (est.)' : ''));
+      if (mb.fees) bits.push('\u2212 fees ' + money(mb.fees));
+      sum.textContent = bits.join(' ') + ' = ' + (mb.bid > 0 ? money(mb.bid) : 'none');
+    }
+    show(sum, !!(mb && M.compact));
   }
 
   /* ---------- Auction extras ---------- */
@@ -607,7 +743,7 @@
   function syncSay() { const on = per().speak; $('sayBtn').setAttribute('aria-pressed', on ? 'true' : 'false'); }
   let sayTimer = null;
   function sayCall(c, now) {
-    if (!M.readOut || !per().speak || busy) return;
+    if (!M.readOut || !per().speak || busy || c.held) return;
     const reasons = c.flags.slice().sort((a, b) => (a.sev === 'hard' ? 0 : 1) - (b.sev === 'hard' ? 0 : 1)).slice(0, 2).map((f) => f.title.replace(/\(.*?\)/g, ''));
     const bid = c.mb ? (c.mb.bid > 0 ? 'Max bid ' + money(c.mb.bid) + '.' : 'No max bid.') : '';
     const text = [c.word + '.', reasons.join('. ') + (reasons.length ? '.' : ''), bid].filter(Boolean).join(' ');
@@ -679,7 +815,7 @@
     return '<table class="cmp">' + row('Truck', (r) => vehicleLine(r) || r.vin) + row('Lane / run #', (r) => r.stock) +
       row('Call', (r) => r.call && r.call.word, (r) => r.call && r.call.level) + row('Max bid', (r) => r.call && r.call.bid != null ? (r.call.bid > 0 ? money(r.call.bid) : 'None') : '') +
       row('Recon', (r) => money(estTotal(r))) + row('Codes', codes) + row('Misfire', mis) + row('Transmission', tr) +
-      row('Lane drive', (r) => r.driveAssessment ? (r.driveAssessment.overall === 'good' ? 'Fine' : 'Needs a look') : 'Not done') + '</table>';
+      row('Test drive', (r) => r.driveAssessment ? (r.driveAssessment.overall === 'good' ? 'Fine' : 'Needs a look') : 'Not done') + '</table>';
   }
   function openCompare(a, b) {
     $('sumTitle').textContent = 'Side by side'; $('sumMeta').textContent = 'Tap Close to go back to the lane list.';
@@ -708,10 +844,18 @@
     // Compact: a step that's done shrinks to its result, with a small button to run it again
     $('idleCard').classList.toggle('done', !!(current && current.idleAssessment));
     $('driveCard').classList.toggle('done', !!(current && current.driveAssessment));
+    // Auction: while the app is watching for the engine and the roll, the start buttons stay out of the way
+    // (shown again when a step is done, for the demo truck, or if the truck won't share RPM or speed)
+    const auto = !!(M.autoSteps && current && picked() && !current.demo && elm && !autoBlind);
+    show($('idleBtn'), !auto || !!(current && current.idleAssessment));
+    if (!busy) show($('driveBtn'), !auto || !!(current && current.driveAssessment));
     if (!current || !M.stages || !picked()) { stage(null); return; }
+    if (!elm && !busy) { stage('Scanner dropped', 'act', reconnectUntil ? 'Looking for it\u2026 What was read so far is saved.' : 'Tap Connect scanner. What was read so far is saved.'); return; }
     if (busy) return;
     const running = current.scan && current.scan.engineRunning;
-    if (current.driveAssessment) { const c = isBid() ? theCall(current) : null; stage(c ? 'Done: ' + c.word : 'Done', c && c.level === 'good' ? 'ready' : 'wait', c ? c.why : ''); }
+    if (current.driveAssessment) { const c = isBid() ? theCall(current) : null;
+      if (c && c.held) stage('Needs a hard pull', 'act', 'From a stop to ' + M.hardToMph + '+ mph. It picks up by itself when you roll.');
+      else stage(c ? 'Done: ' + c.word : 'Done', c && c.level === 'good' ? 'ready' : 'wait', c ? c.why : ''); }
     else if (current.idleAssessment) stage('Ready for ' + M.driveName.toLowerCase(), 'ready', M.autoSteps ? 'Just drive: it starts recording when you roll.' : 'Tap Start ' + M.driveName.toLowerCase() + ' before you roll.');
     else if (current.crankAssessment || running) stage(M.autoSteps ? 'In park: idle check starts by itself' : 'Engine running: run the idle check', 'act', 'Foot off the gas, A/C off.');
     else stage(M.autoSteps ? 'Start the truck' : 'Key on, engine off', 'act', M.autoSteps ? 'The idle check starts by itself once it\u2019s running in park.' : 'Tap Start cranking test, then start the truck.');
@@ -785,10 +929,13 @@
   const idleSecs = () => M.quick ? 15 : 30;   // Auction and Trade: a quick 15-second idle
   function prepIdle() {
     const running = current.scan.engineRunning, demo = current.demo;
+    show($('crankMore'), !(M.autoSteps && !demo));   // Auction hands-free: no cranking test (it needs a tap and a cold start)
     show($('crankBox'), !current.crankAssessment ? !running : true);
     if (!current.crankAssessment) { show($('crankLive'), false); show($('crankFindings'), false); }
     const secs = idleSecs();
-    $('idleIntro').textContent = running || demo
+    $('idleIntro').textContent = M.autoSteps && !demo && !autoBlind && !current.idleAssessment
+      ? 'Starts by itself once the engine is running in park. Takes ' + secs + ' seconds; don\u2019t touch the gas.'
+      : running || demo
       ? 'Truck warmed up, in park, A/C and lights off. Takes ' + secs + ' seconds; don\u2019t touch the gas.'
       : 'Start the engine and let it warm up, then run this. It watches the idle for ' + secs + ' seconds and reads the engine\u2019s own misfire counters.';
     $('idleBtn').textContent = 'Run ' + secs + '-second idle check' + (demo && !running ? ' (demo starts the engine)' : '');
@@ -804,13 +951,16 @@
     try {
       if (M.checks && M.checks.beforeIdle) { stage('Idling: don\u2019t touch the gas', 'wait', 'Reading each cylinder\u2019s misfire counter\u2026'); await M.checks.beforeIdle(current, { elm, OBD }); }
       const r = await OBD.idleCheck(elm, {
-        seconds, supported: current.scan.supported,
+        seconds, supported: current.scan.supported, stopIfMoving: !!(M.autoSteps && !current.demo),
         onSample: (rpm, frac) => { pts.push(rpm); $('rpmNow').textContent = Math.round(rpm); $('idleBar').style.width = Math.min(100, frac * 100) + '%'; drawSpark(pts);
           stage('Idling: don\u2019t touch the gas', 'wait', Math.max(0, Math.ceil(seconds * (1 - frac))) + ' s left \u00b7 ' + Math.round(rpm) + ' RPM'); }
       });
+      if (r.lost) throw new Error('SCANNER_LOST');
       if (M.checks && M.checks.afterIdle) M.checks.afterIdle(current, r);
       $('idleBar').style.width = '100%';
-      const a = OBD.assessIdle(r, { codes: [...(current.scan.stored || []), ...(current.scan.pending || [])] });
+      const a = r.moved && (r.rpm || []).length < 8
+        ? { overall: 'watch', findings: [{ level: 'watch', title: 'Idle check cut short: it rolled first', detail: 'The test drive took over. Misfire counts are still read after each hard pull.' }], stats: null }
+        : OBD.assessIdle(r, { codes: [...(current.scan.stored || []), ...(current.scan.pending || [])] });
       current.idle = r; current.idleAssessment = a;
       renderVerdict($('idleVerdict'), a.overall, a.stats ? 'Average idle ' + a.stats.mean + ' RPM over ' + a.stats.samples + ' readings' : '');
       renderFindings($('idleFindings'), a.findings); foldCount('idleMore', 'What the idle found', a.findings.length + (a.findings.length === 1 ? ' item' : ' items'));
@@ -846,8 +996,9 @@
   function assessDriveNow() {
     if (!current || !lastDrive || lastDrive.id !== current.id) return;
     const { r, aft } = lastDrive;
+    const manual = isManual(current);
     const a = OBD.assessDrive(r, { stored: current.scan.stored, pending: current.scan.pending }, aft,
-      { lane: !!M.lane, gears: M.checks ? M.checks.gears(current) : current.decoded && current.decoded.gears, felt: current.driveFelt });
+      { lane: !!M.lane, manual, gears: manual ? null : M.checks ? M.checks.gears(current) : current.decoded && current.decoded.gears, felt: current.driveFelt });
     current.drive = { start: r.start, end: r.end, stats: a.stats, lane: !!M.lane, felt: current.driveFelt || null, rate: r.rate }; current.driveAssessment = a;
     renderVerdict($('driveVerdict'), a.overall, a.stats ? a.stats.minutes + ' min, ' + a.stats.miles + ' mi, top ' + a.stats.maxMph + ' mph' : '');
     renderFindings($('driveFindings'), a.findings); show($('driveResult')); foldCount('driveMore', 'What the drive found', a.findings.length + (a.findings.length === 1 ? ' item' : ' items'));
@@ -856,10 +1007,16 @@
     $('feltYes').className = 'btn' + (current.driveFelt === 'yes' ? ' dark' : ''); $('feltNo').className = 'btn' + (current.driveFelt === 'no' ? ' dark' : '');
     after();
   }
+  // Manual transmission (from the VIN lookup): shift checks and the slip question don't apply
+  function isManual(rec) { return /manual|standard/i.test((rec && rec.decoded && rec.decoded.trans) || ''); }
   function felt(ans) { if (!current) return; current.driveFelt = ans; assessDriveNow(); }
   async function startDrive(opts) {
     if (!elm || busy || !current) return;
-    let peak = 0, stopAt = 0;   // auto end: over 15 mph, then stopped 6 seconds
+    const rec = current, auto = !!(opts && opts.auto);
+    // Rolling again after the drive settled: carry on the same drive (Auction: the whole outing is one drive)
+    const prev = auto && M.autoSteps && lastDrive && lastDrive.id === rec.id && lastDrive.r ? lastDrive.r : null, prevS = prev ? prev.samples : [];
+    let peak = prevS.reduce((x, s) => Math.max(x, s.mph || 0), 0), stopAt = 0, offAt = 0;   // auto end: over 15 mph, then stopped (6 s, or Auction's driveSettleSecs), or the engine off
+    let lowAt = 0, armed = true, recheck = false;   // hard pull: from under hardFromMph to hardToMph within hardSecs
     busy = true; setPill(); show($('driveBtn'), false); show($('driveLive')); show($('driveResult'), false);
     let wake = null; try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
     if (current.demo) { OBD.DEMO_TRUCK.demoRunning = true; OBD.DEMO_TRUCK.driveAt = Date.now(); }
@@ -867,11 +1024,34 @@
     const t0 = Date.now(); let miles = 0, last = null;
     try {
       stage('Driving: hands off the phone', 'wait', 'Firmly from a stop to 35\u201345 mph, then stop.' + (M.autoSteps ? ' It ends by itself when you stop.' : ' Tap End when stopped.'));
-      const r = await OBD.driveLog(elm, { signal: driveAbort.signal, supported: current.scan.supported, extras: M.checks && M.checks.driveExtras ? M.checks.driveExtras(current, OBD) : [], onSample: (smp) => {
+      const t0iso = prev ? prev.start : new Date().toISOString();
+      // After each hard pull, once it slows under 25 mph: codes (pending too) and each cylinder's misfire count again,
+      // and the call updates while still driving
+      const between = async (S) => {
+        const last = S[S.length - 1];
+        if (!recheck || !elm || !last || last.mph == null || last.mph > 25) return;
+        recheck = false;
+        const rr = { start: t0iso, samples: prevS.concat(S), errors: [], multi: false, rate: null };
+        const aft = await OBD.afterDrive(elm);
+        if (M.checks && M.checks.afterDrive && elm) await M.checks.afterDrive(rec, rr, { elm, OBD });
+        if (current !== rec) return;
+        rec.driveFelt = rec.driveFelt || null; lastDrive = { id: rec.id, r: rr, aft }; assessDriveNow(); renderCall();
+        stage('Driving: ' + theCall(rec).word, 'wait', 'Codes and misfires rechecked after the hard pull.');
+      };
+      const r = await OBD.driveLog(elm, { signal: driveAbort.signal, supported: current.scan.supported, between, extras: M.checks && M.checks.driveExtras ? M.checks.driveExtras(current, OBD) : [], onSample: (smp) => {
         if (smp.mph != null) $('mphNow').textContent = Math.round(smp.mph);
         if (M.autoSteps && smp.mph != null) {
           peak = Math.max(peak, smp.mph);
-          if (peak >= 15 && smp.mph < 1) { stopAt = stopAt || smp.t; if (smp.t - stopAt > 6000 && driveAbort) driveAbort.abort(); } else stopAt = 0;
+          if (peak >= 15 && smp.mph < 1) { stopAt = stopAt || smp.t; if (smp.t - stopAt > (M.driveSettleSecs || 6) * 1000 && driveAbort) driveAbort.abort(); } else stopAt = 0;
+          if (smp.rpm != null && smp.rpm < 200 && !(smp.mph >= 1)) { offAt = offAt || smp.t; if (smp.t - offAt > 4000 && driveAbort) driveAbort.abort(); } else offAt = 0;   // engine off
+        }
+        if (M.holdCall && smp.mph != null) {
+          if (smp.mph < M.hardFromMph) { lowAt = smp.t; armed = true; }
+          else if (armed && lowAt && smp.mph >= M.hardToMph && smp.t - lowAt <= M.hardSecs * 1000) {
+            armed = false; rec.hardRuns = (rec.hardRuns || 0) + 1; recheck = true;
+            connLog('Hard pull ' + rec.hardRuns + ': ' + Math.round(smp.mph) + ' mph in ' + Math.round((smp.t - lowAt) / 1000) + ' s');
+            stage('Hard pull recorded', 'wait', 'It rechecks codes and misfires when you slow down.');
+          }
         }
         if (smp.rpm != null) $('driveRpm').textContent = Math.round(smp.rpm);
         if (last && smp.mph != null && last.mph != null) miles += ((smp.mph + last.mph) / 2) * ((smp.t - last.t) / 3600000);
@@ -879,15 +1059,23 @@
         $('driveSoFar').textContent = Math.floor((Date.now() - t0) / 60000) + ' min \u00b7 ' + miles.toFixed(1) + ' mi';
       } });
       if (current.demo) OBD.DEMO_TRUCK.driveAt = 0;
+      if (prev) { r.samples = prevS.concat(r.samples); r.start = prev.start; }
+      if (r.lost || !elm) {
+        // Scanner dropped on the drive: keep what was recorded and judge it; the after-drive code read waits for the scanner
+        r.lost = true; rec.driveFelt = null; lastDrive = { id: rec.id, r, aft: { stored: rec.scan.stored || [], pending: rec.scan.pending || [] } };
+        assessDriveNow(); rec.driveLost = r.samples.length;
+        connLog('Drive kept with ' + r.samples.length + ' readings after the scanner dropped');
+        return;
+      }
       $('driveSoFar').textContent = 'Checking for new codes\u2026';
       stage('Park it: checking for new codes', 'wait', 'Leave it running for a few seconds.');
       const aft = await OBD.afterDrive(elm);
       if (M.checks && M.checks.afterDrive) await M.checks.afterDrive(current, r, { elm, OBD });
-      current.driveFelt = null;
+      if (!prev) current.driveFelt = null;
       lastDrive = { id: current.id, r, aft };
       assessDriveNow();
     } catch (e) {
-      err($('scanErr'), M.driveName + ' stopped: ' + ((e && e.message) || 'unknown error'));
+      err($('scanErr'), !transport ? 'The scanner dropped during the ' + M.driveName.toLowerCase() + '. What it recorded is kept.' : M.driveName + ' stopped: ' + ((e && e.message) || 'unknown error'));
     } finally {
       if (wake) try { wake.release(); } catch (e) {}
       busy = false; setPill(); show($('driveLive'), false); show($('driveBtn')); $('driveBtn').textContent = 'Record another ' + M.driveName.toLowerCase(); stageNow();
@@ -903,8 +1091,8 @@
     for (const f of a.findings) {
       if (f.code && f.level !== 'good') { const fx = OBD.fixFor(f.code); codes.add(f.code); add('code:' + f.code, f.code + ' ' + OBD.describeCode(f.code), fx.range, fx.parts.join(', ')); }
       // Auction (oldModuleCodesInRecon false): a stored module code that may be old adds no recon line; active codes and airbag faults still do
-      const oldOk = modeOf(rec).oldModuleCodesInRecon !== false || /active now/.test(f.title) || /Airbag/.test(f.module || '');
-      if (f.moduleCode && f.level !== 'good' && oldOk) { const fx = OBD.moduleFix(f.module); add('mod:' + f.module + ':' + f.moduleCode, f.module + ' ' + f.moduleCode, fx.range, fx.parts.join(', ')); }
+      const oldOk = modeOf(rec).oldModuleCodesInRecon !== false || /active now/.test(f.title) || (/Airbag/.test(f.module || '') && !modeOf(rec).airbagIsNote);
+      if (f.moduleCode && f.level !== 'good' && oldOk && !(modeOf(rec).airbagIsNote && /Airbag/.test(f.module || ''))) { const fx = OBD.moduleFix(f.module); add('mod:' + f.module + ':' + f.moduleCode, f.module + ' ' + f.moduleCode, fx.range, fx.parts.join(', ')); }
     }
     const misfireCode = [...codes].some((c) => /^P03/.test(c));
     // What it costs us, not retail: Walmart or a used battery, cheap parts, our labor
@@ -997,6 +1185,7 @@
     const mods = (s.modules && s.modules.modules) || [];
     mods.forEach((m) => {
       if (!m.codes.length) return;
+      if (/Airbag/.test(m.name) && modeOf(rec).airbagIsNote) return;   // Auction: a note beside the codes, not a red flag (Jonathan, Dec 28: "we generally sell around those")
       if (/Airbag/.test(m.name)) add('hard', 'Airbag fault', m.codes.map((c) => c.code).join(', ') + '. Must be fixed before sale.');
       else if (/Transmission/.test(m.name) && m.codes.some((c) => c.active)) add('hard', 'Transmission module fault', m.codes.map((c) => c.code).join(', '));
       else if (/ABS|steering|4x4/i.test(m.name) && m.codes.some((c) => c.active)) add('soft', m.name + ' fault', m.codes.map((c) => c.code).join(', '));
@@ -1019,8 +1208,14 @@
     const m = modeOf(rec), p = per(m.id);
     const recon = estTotal(rec), profit = p.minProfit, fees = p.fees;
     const superCab = p.superCabOff && m.superCabOff != null && isSuperCab(rec) ? p.superCabOff : 0;
-    const bid = sale - recon - profit - superCab - fees;
     const payoff = +rec.payoff || 0;
+    // On an auction list with the auction's fee scale: the fee depends on the bid, so solve for the bid that fits
+    const scale = m.auctionList && rec.listed && rec.listed.fees;
+    if (scale) {
+      const room = sale - recon - profit - superCab - fees, w = window.LCC_AUCTION_LIST.bidWithFee(room, scale);
+      return { sale, recon, profit, superCab, fees, buyFee: w.fee, feeEst: w.est, auction: rec.listed.auction, bid: w.bid, payoff, equity: null, listed: true };
+    }
+    const bid = sale - recon - profit - superCab - fees;
     return { sale, recon, profit, superCab, fees, bid, payoff, equity: payoff ? bid - payoff : null };
   }
   function theCall(rec) {
@@ -1031,9 +1226,16 @@
     if (hard.length) { level = 'problem'; why = hard.map((f) => f.title).join(', ') + '.'; }
     else if (mb && mb.bid <= 0) { level = 'problem'; why = 'Recon and profit eat the whole expected sale price.'; }
     else if (soft.length || recon > 1000) { level = 'watch'; why = (soft.length ? soft.map((f) => f.title).join(', ') + '. ' : '') + (recon > 1000 ? 'About ' + money(recon) + ' in likely recon.' : ''); }
+    // Codes beside the call: say why they don't change it
+    if (level === 'good' && m.codesInCall && shownCodes(rec)) why += ' The codes below are priced into recon; none is serious enough to change the call.';
+    // Auction: no call until a hard pull under load (Jonathan, Dec 28: misfires and bad shifts show under load, so an
+    // early Bid misleads). A serious problem still shows at once.
+    const held = !!(m.holdCall && level !== 'problem' && !(rec.hardRuns > 0));
+    // Before the hard pull only what's sure shows (hard flags make it Walk away above); anything less waits for load
+    if (held) { level = 'wait'; why = 'Nothing serious yet. ' + (rec.driveAssessment ? 'Driven, but no hard pull from a stop to ' + m.hardToMph + '+ mph was recorded, so no call yet.' : 'Needs a hard pull from a stop to ' + m.hardToMph + '+ mph.'); }
     const checked = ['scan'];
     if (rec.idleAssessment) checked.push('idle'); if (rec.driveAssessment) checked.push(m.driveName.toLowerCase()); if (rec.crankAssessment) checked.push('battery');
-    return { level, word: words[level], why: why.trim(), flags, mb, checked, driveDone: !!rec.driveAssessment, m };
+    return { level, word: level === 'wait' ? 'Not yet' : words[level], why: why.trim(), flags, mb, checked, driveDone: !!rec.driveAssessment, held, m };
   }
   function renderCall() {
     if (!current || !isBid()) return;
@@ -1041,10 +1243,10 @@
     $('callCard').className = 'card callcard ' + c.level;
     const w = $('callWord'); w.className = 'word ' + c.level; w.textContent = c.word;
     $('callWho').textContent = [current.decoded ? current.decoded.label : (current.vin || ''), current.stock ? M.stockShort + ' ' + current.stock : ''].filter(Boolean).join(' \u00b7 ');
-    $('callWhy').textContent = c.why + ' Checked: ' + c.checked.join(', ') + (c.driveDone ? '.' : '. ' + M.driveName + ' not done yet.') + (c.level === 'problem' && M.problemNote ? ' ' + M.problemNote : '');
+    $('callWhy').textContent = c.why + (c.held ? '' : ' Checked: ' + c.checked.join(', ') + (c.driveDone ? '.' : '. ' + M.driveName + ' not done yet.')) + (c.level === 'problem' && M.problemNote ? ' ' + M.problemNote : '');
     const ul = $('flags'); ul.textContent = '';
     // Compact: the reasons as one line each (tap for the detail), hard ones first, three shown and a "more" for the rest
-    const tight = !!M.compact, fl = tight ? [...c.flags].sort((a, b) => (a.sev === 'hard' ? 0 : 1) - (b.sev === 'hard' ? 0 : 1)) : c.flags;
+    const tight = !!M.compact, fl = c.held ? [] : tight ? [...c.flags].sort((a, b) => (a.sev === 'hard' ? 0 : 1) - (b.sev === 'hard' ? 0 : 1)) : c.flags;
     fl.forEach((f, i) => {
       const li = document.createElement('li'); li.className = f.sev + (tight && i >= 3 ? ' extra' : ''); li.textContent = f.title;
       if (f.detail) { const sp = document.createElement('span'); sp.textContent = f.detail; li.appendChild(sp); if (tight) li.onclick = () => li.classList.toggle('showd'); }
@@ -1056,7 +1258,8 @@
       b.onclick = () => { ul.classList.add('all'); li.remove(); }; li.appendChild(b); ul.appendChild(li);
     }
     show($('callBid'), !!c.mb);
-    show($('callFees'), !!(M.feesReminder && !per().fees));
+    show($('callFees'), !!(M.feesReminder && !per().fees && !(c.mb && c.mb.buyFee != null) && !(current.listed && current.listed.fees)));
+    renderListed(c);
     renderOutcome();
     sayCall(c);
     show($('scoutCallBtn'), !!M.scout && !c.mb);
@@ -1076,7 +1279,8 @@
     row(M.estimateName + ' (this vehicle)', '\u2212 ' + money(mb.recon));
     row(M.id === 'trade' ? 'Gross wanted' : 'Minimum profit', '\u2212 ' + money(mb.profit));
     if (mb.superCab) row('SuperCab', '\u2212 ' + money(mb.superCab));
-    if (mb.fees) row(M.feesName, '\u2212 ' + money(mb.fees));
+    if (mb.buyFee) row('Buy fee, ' + shortAuction(mb.auction) + (mb.feeEst ? ' (estimate)' : ' (from past bills)'), '\u2212 ' + money(mb.buyFee));
+    if (mb.fees) row(mb.buyFee != null ? 'Transport and other fees' : M.feesName, '\u2212 ' + money(mb.fees));
     row(M.resultName, mb.bid > 0 ? money(mb.bid) : 'None', 'tot');
     if (mb.equity != null) { row('Payoff', '\u2212 ' + money(mb.payoff)); row(mb.equity >= 0 ? 'Customer equity' : 'Upside down', money(Math.abs(mb.equity)), 'tot'); }
   }
@@ -1119,7 +1323,7 @@
   function keepFields() { if (current && current.mode) { current.notes = $('notes').value.trim(); current.salePrice = +$('salePrice').value || current.salePrice || null; current.payoff = +$('payoff').value || null; saveHist(current); } }
   function clearScreen() {
     keepFields();
-    current = null; match = null; pickOpen = false; lastDrive = null;
+    current = null; match = null; pickOpen = false; lastDrive = null; autoBlind = false; resumeRec = null;
     ['autoNote', 'idleResult', 'idleLive', 'driveResult', 'driveLive', 'crankLive', 'crankFindings', 'scoutHint', 'feltBox'].forEach((id) => show($(id), false));
     show($('driveBtn')); $('driveBtn').textContent = 'Start ' + M.driveName.toLowerCase();
     $('miles').value = ''; $('stock').value = ''; $('color').value = ''; $('notes').value = ''; $('salePrice').value = ''; $('payoff').value = ''; $('sendMsg').classList.add('hidden'); awaitingScout = false;
@@ -1140,6 +1344,7 @@
     if (busy) return;
     keepFields();
     current = rec; M = modeOf(rec); match = null; pickOpen = false; lastDrive = null;
+    applyListed(rec);
     applyMode(); renderVehicle(); renderScan(); prepIdle(); renderEstimate(); renderChecks(); stageNow(); showPhoto(rec);
     $('notes').value = rec.notes || ''; $('salePrice').value = rec.salePrice || ''; $('payoff').value = rec.payoff || '';
     if (isBid()) { renderBid(); renderCall(); }
@@ -1197,7 +1402,7 @@
     if (bt.any && !cust) L.push('<b>' + (m.id === 'checkin' ? 'OVER $1,000' + (bt.codes.length ? ' (' + esc(bt.codes.join(', ')) + ')' : '') + ': Jonathan decides fix, wholesale or sell as-is before work starts.' : 'LIKELY OVER $1,000 IN RECON' + (bt.codes.length ? ' (' + esc(bt.codes.join(', ')) + ')' : '') + '.') + '</b>');
     L.push('<ul>' + a.findings.map((f) => li(f, rec, !cust)).join('') + '</ul>');
     if (rec.crankAssessment) L.push('<b>Cranking test:</b><ul>' + rec.crankAssessment.findings.map((f) => li(f, rec, !cust)).join('') + '</ul>');
-    const dn = rec.drive && rec.drive.lane ? 'Lane drive' : 'Test drive';
+    const dn = rec.drive && rec.drive.lane ? 'Test drive' : 'Test drive';
     const basic = !!m.basic;
     if (rec.driveAssessment) {
       const da = rec.driveAssessment;
@@ -1642,6 +1847,23 @@
       busy = false; setPill(); $('clearBtn').disabled = false; $('clearBtn').textContent = 'Clear codes\u2026';
     }
   };
+  $('salePrice').addEventListener('input', () => { if (current) current.priceTyped = true; });
+  if (AL) {
+    $('listSetup').onclick = async () => {
+      let k = await getPhoneKey();
+      if (!k) { const made = await AL.makePhoneKey(); await keyOp('readwrite', (st) => st.put({ pair: made.pair, code: made.code, kid: made.kid, at: new Date().toISOString() }, 'phone')); k = await getPhoneKey(); connLog('Auction lists: this phone set up'); }
+      $('listCode').value = k.code; show($('listCodeBox')); renderListStatus();
+    };
+    $('listCopy').onclick = () => { try { navigator.clipboard.writeText($('listCode').value); $('listCopy').textContent = 'Copied'; setTimeout(() => { $('listCopy').textContent = 'Copy code'; }, 2000); } catch (e) {} };
+    $('listCheck').onclick = () => checkList(true);
+    $('listLoad').onclick = () => {
+      try { const l = AL.parsePaste($('listPaste').value); saveList(AL.prune(AL.merge(alist, l))); $('listPaste').value = ''; listMsg = ''; toast('Pasted list loaded: ' + AL.count(alist || {}) + ' vehicles.'); }
+      catch (e) { listMsg = 'Couldn\u2019t read that: ' + e.message; renderListStatus(); }
+    };
+    $('listClear').onclick = () => { saveList(null); listMsg = 'Cleared from this phone.'; renderListStatus(); };
+    window.addEventListener('online', () => checkList(false));
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - listChecked > 10 * 60000) checkList(false); });
+  }
   $('nextBtn').onclick = nextVehicle; $('nextTop').onclick = nextVehicle;
   $('feltYes').onclick = () => felt('yes'); $('feltNo').onclick = () => felt('no');
   $('sumClose').onclick = () => $('sumDlg').close();
@@ -1704,5 +1926,8 @@
   const sm = supportMsg(); if (sm) err($('connectErr'), sm);
   if (!('bluetooth' in navigator)) show($('bleBtn'), false);
   purgeOld(); setPill(); applyMode(); takeFromLink(); setTimeout(retryPending, 3000);
+  if (AL) { if (alist && !AL.count(alist)) saveList(null); renderListStatus(); setTimeout(() => checkList(false), 1500); }
+  { const linkMode = new URLSearchParams(location.search).get('mode'), next = MODES[linkMode] ? linkMode : store.get(LS.mode, '');
+    if (MODES[next] && MODES[next].autoConnect) setTimeout(() => autoConnect(60000), 300); }
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
