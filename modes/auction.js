@@ -19,8 +19,8 @@
   nextBumpsNumber: true,         // Next vehicle adds 1 to a numeric lane/run #
 
   lane: true,
-  driveName: 'Lane drive',
-  driveIntro: 'Tap start <b>before</b> you roll and don’t touch the phone while moving. From a stop, accelerate firmly up to 35–45 mph so it shifts through its gears, then brake firmly to a stop. Turn around and do it again if there’s time. Tap End when stopped.',
+  driveName: 'Test drive',
+  driveIntro: 'No buttons: it records by itself from the moment you roll until you park. Don\u2019t touch the phone while moving. Give it at least one hard pull from a stop to 40+ mph, the way you run the track.',
 
   money: 'bid',
   estimateName: 'Estimated recon',
@@ -43,12 +43,12 @@
   calls: { good: 'Bid', watch: 'Caution', problem: 'Walk away' },
   scout: true,
 
-  // Big status bar at the bottom of the screen for each step (key on, start it, idling, ready for the lane drive)
+  // Big status bar at the bottom of the screen for each step (key on, start it, idling, ready for the test drive)
   stages: true,
   // One phone screen per step (Jonathan, Dec 19: "way too long, lots of scrolling"): the call and sale price on top,
   // codes, readings, recon lines, notes and the bid math fold behind taps. Set false for the long layout.
   compact: true,
-  // The idle check starts by itself once the engine runs in park, and the lane drive once the truck rolls; the drive
+  // The idle check starts by itself once the engine runs in park, and the test drive once the truck rolls; the drive
   // ends by itself when it stops (Jonathan, Dec 19: 20-30 trucks in a short time). The buttons stay for reruns.
   autoSteps: true,
   // No parts-store links (AutoZone, Advance, Snap-on): those are for Check-In, where Dylan orders parts
@@ -64,6 +64,14 @@
   outcomes: true,         // Bought it / Passed buttons under the max bid (what you paid is optional); shows in Recents
   handoff: false,         // 'Send this scan to Check-In' on a bought truck (docs/auction-to-checkin.md); off until Dylan answers its two questions
   nextFromBar: true,     // after Done, the bottom status bar is a big Next truck button (thumb reach, gloves)
+  // Dec 28 truck test (Jonathan: "I'm going to get in, plug it in, start the car, and drive"):
+  autoConnect: true,      // opens and finds the scanner the phone already allowed, and again after a drop (classic Bluetooth)
+  // No call ("Bid") until the truck has had a hard pull under load: misfires and bad shifts show then, not at idle.
+  // Serious findings still show at once. Hard pull = from under hardFromMph to hardToMph within hardSecs.
+  holdCall: true, hardFromMph: 8, hardToMph: 40, hardSecs: 20,
+  driveSettleSecs: 25,    // the drive is judged once it's been stopped this long (pauses at the track are shorter); rolling again carries on
+  codesInCall: true,      // codes sit in the call card ("Codes on this truck"); the Health verdict box is left out
+  airbagIsNote: true,     // an airbag code is noted beside the codes, never a red flag or a recon line ("we generally sell around those")
   // Engine codes: list only the ones turning on the check engine light (Jonathan, Dec 18: "I don't really want to
   // know about codes that are stored but won't throw a check engine light"). Others are only counted in one line.
   // Walk away rules (camshaft, transmission codes) still look at every code. Set false to list them all again.
@@ -77,7 +85,7 @@
   steadyMisfireShare: 0.10,
   // Start-up rattle on a 3.5 or 2.7 EcoBoost or a 5.0 (cam phasers / timing chain): 'soft' = Caution, 'hard' = Walk away
   rattleFlag: 'soft',
-  // The 6- or 10-speed callout shows only where it can be either (2017 F-150s, 2018-2020 3.3 V6), or where the lane drive disagrees with the VIN.
+  // The 6- or 10-speed callout shows only where it can be either (2017 F-150s, 2018-2020 3.3 V6), or where the test drive disagrees with the VIN.
 
   destination: 'phone',
   keepDays: 8,                   // the same unit can show up at next week's auction

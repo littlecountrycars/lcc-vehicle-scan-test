@@ -58,7 +58,7 @@ ok(/Injector or vacuum leak near cylinder 6/.test(r.title), 'idle only, that ban
 r = cause(scene('5.0', zero, cyls(8, (c) => ([1, 4, 6, 7].includes(c) ? 10 : 0)), cyls(8, (c) => ([1, 4, 6, 7].includes(c) ? 10 : 0)), { ltft1: 12, ltft2: 13 }));
 ok(/Random misfires on several cylinders, running lean on both sides/.test(r.title), 'several cylinders, both banks lean: air or fuel (' + r.title + ')');
 r = cause(scene('5.0', zero, cyls(8, (c) => (c === 2 ? 40 : 0)), null));
-ok(r.level === 'problem' && r.flag && r.flag.sev === 'soft' && /lane drive/.test(r.title), 'heavy at idle on a 5.0 before the drive: finish the lane drive (' + r.title + ')');
+ok(r.level === 'problem' && r.flag && r.flag.sev === 'soft' && /test drive/.test(r.title), 'heavy at idle on a 5.0 before the drive: finish the test drive (' + r.title + ')');
 r = cause(scene('5.0', zero, cyls(8, (c) => (c === 3 ? 12 : 0)), cyls(8, (c) => (c === 3 ? 12 + 1500 : 0))));
 ok(/Coil or plug on cylinder 3/.test(r.title) && !r.flag, 'some at idle, far worse under load: still coil or plug, not a dead cylinder (' + r.title + ')');
 r = cause(scene('5.0', zero, zero, zero));
@@ -76,6 +76,11 @@ ok(kn({ decoded: { year: '2019', make: 'FORD', model: 'F-150', trim: 'Raptor', e
 ok(kn({ decoded: { year: '2019', make: 'RAM', model: '1500', engine: '5.7L V8' } }, 8).length === 0, 'not an F-150: nothing');
 const hit = T.knownFor({ scan: { stored: ['P0751'], pending: [] } }, T.engineOf(truck(2019, '5.0L V8')), 10).find((k) => k.id === 't212315');
 ok(hit && hit.hit.join() === 'P0751', 'a stored P0751 on a 10-speed matches bulletin 21-2315');
+
+console.log('\nauction checks: manual transmission');
+const mini = { decoded: { year: '2012', make: 'MINI', model: 'Cooper', engine: '1.6L V4', trans: 'Manual/Standard' }, scan: { stored: [], pending: [] }, idle: null, auctionChecks: { drive: { verdict: 10, maxGear: null, plateaus: [1, 2, 3], why: 'x' } } };
+const ev = A.checks.evaluate(mini);
+ok(ev.items.some((i) => i.id === 'trans' && /manual/.test(i.title)) && !ev.items.some((i) => i.id === 'harsh'), 'manual: says so, no hard-shift question, no 6- or 10-speed guess');
 
 if (require.main === module) { console.log(failed ? '\n' + failed + ' FAILED' : '\nall passed'); process.exit(failed ? 1 : 0); }
 module.exports = () => failed;

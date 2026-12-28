@@ -70,6 +70,8 @@ async function runMode(browser, base, mode) {
       const lines = await page.textContent('#codeLines');
       ok(await page.isVisible('#codeLines') && /P0303/.test(lines) && /P0420/.test(lines) && /\$/.test(lines), 'Auction: codes in view, one line each with a rough cost: ' + lines.replace(/\s+/g, ' ').slice(0, 90));
       ok(!(await page.$$eval('#codeLines a, #findings a', (l) => l.length)), 'Auction: no parts-store links');
+      ok(await page.isVisible('#callCodes') && !(await page.isVisible('#verdict')), 'Auction: codes sit in the call card as this truck\u2019s; no second verdict box below');
+      ok((await page.textContent('#callWord')) === 'Not yet' && /hard pull/.test(await page.textContent('#callWhy')), 'Auction: no Bid before a hard pull: ' + await page.textContent('#callWhy'));
     }
     else ok(/P0420 \u2014/.test(fnd) && (await page.$$eval('#findings a', (l) => l.length)) > 0, 'Trade still lists every code with parts links');
   }
@@ -116,13 +118,13 @@ async function runMode(browser, base, mode) {
     ok(!(await page.$$eval('#flags li.hard', (l) => l.some((x) => /misfire/i.test(x.textContent)))), 'a misfire is not a hard red flag (not a ' + (mode === 'trade' ? 'Wholesale only' : 'Walk away') + ' by itself)');
     if (SHOTS) { await page.locator('#idleCard').scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(SHOTS, mode + '-2-idle.png') }); }
     if (mode === 'auction') {
-      ok(await page.isVisible('#stageBar') && /Ready for lane drive/i.test(await page.textContent('#stageText')), 'big status at the bottom after the idle: ' + await page.textContent('#stageText'));
+      ok(await page.isVisible('#stageBar') && /Ready for test drive/i.test(await page.textContent('#stageText')), 'big status at the bottom after the idle: ' + await page.textContent('#stageText'));
       ok(await page.isVisible('#checksBox'), 'Auction checks card shown');
     } else ok(!(await page.isVisible('#stageBar')) && !(await page.isVisible('#checksBox')), 'Trade: no stage bar, no Auction checks');
   }
   if (mode !== 'codes') {
   await page.click('#driveBtn');
-  await page.waitForTimeout(14000);
+  await page.waitForTimeout(mode === 'auction' ? 20000 : 14000);   // Auction: long enough for a hard pull to 40+ mph
   await page.click('#driveEnd');
   await page.waitForSelector('#driveResult:not(.hidden)', { timeout: 30000 });
   ok(true, 'drive recorded: ' + (await page.textContent('#driveVerdict')).trim());
@@ -332,6 +334,78 @@ async function laneTrouble(browser, base) {
   await ctx.close();
 }
 
+// Hands-free Auction on the Veepeak's route (classic Bluetooth serial, faked in the page with the demo truck behind it):
+// opens and connects by itself, engine already off then started, idle by itself, a hard pull, the drive settles,
+// it rolls again, the scanner is unplugged mid-drive, and it reconnects by itself and picks up the same truck
+async function handsFree(browser, base) {
+  console.log('\nAuction hands-free (Bluetooth serial route, demo truck behind it)');
+  const ctx = await browser.newContext({ viewport: { width: 412, height: 900 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  await page.route(/api\.monday\.com|nhtsa\.(dot\.)?gov|fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
+  page.on('pageerror', (e) => errors.push(e.message + ' @ ' + String(e.stack || '').split('\n').slice(1, 3).join(' ')));
+  await page.addInitScript(() => {
+    const mk = () => {
+      const port = { getInfo: () => ({ fake: 'veepeak' }), addEventListener() {}, removeEventListener() {}, async close() {},
+        async open() {
+          if (window.__absent) throw new DOMException('Failed to open serial port.', 'NetworkError');
+          const demo = new window.OBD.DemoTransport(); let ctl;
+          port.readable = new ReadableStream({ start(c) { ctl = c; } });
+          demo.onData((s) => { try { ctl.enqueue(new TextEncoder().encode(s)); } catch (e) {} });
+          port.writable = new WritableStream({ async write(chunk) { if (port.dead) throw new DOMException('The device has been lost.', 'NetworkError'); await demo.write(new TextDecoder().decode(chunk)); } });
+          port.dead = false; window.__opens = (window.__opens || 0) + 1;
+          port.kill = () => { port.dead = true; try { ctl.error(new DOMException('The device has been lost.', 'NetworkError')); } catch (e) {} };
+        } };
+      return port;
+    };
+    window.__ports = [mk()];
+    Object.defineProperty(navigator, 'serial', { configurable: true, value: { getPorts: async () => window.__ports, requestPort: async () => window.__ports[0], addEventListener() {} } });
+  });
+  await page.goto(base + 'tests/blank.html');
+  await page.evaluate(() => { localStorage.setItem('lccVS.mode', JSON.stringify('auction')); localStorage.setItem('lccVS.lastTransport', JSON.stringify('serial')); });
+  await page.goto(base);
+  await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
+  ok(/Auction/i.test(await page.textContent('#modeTitle')) && !(await page.isVisible('#connPill.demo')), 'opens, finds the scanner it used before and reads the truck with no tap');
+  await page.waitForTimeout(1500);
+  ok(!(await page.isVisible('#idleBtn')) && !(await page.isVisible('#driveBtn')) && !(await page.isVisible('#crankMore')), 'no idle, drive or cranking buttons while it watches');
+  ok((await page.textContent('#callWord')) === 'Not yet', 'no call yet: ' + await page.textContent('#callWhy'));
+  ok(/Start the truck/.test(await page.textContent('#stageText')), 'bottom bar: ' + await page.textContent('#stageText'));
+  // Start the engine and sit there: the idle check runs by itself
+  await page.evaluate(() => { window.OBD.DEMO_TRUCK.demoRunning = true; });
+  await page.waitForSelector('#idleResult:not(.hidden)', { timeout: 60000 }).catch(() => {});
+  ok(await page.isVisible('#idleResult'), 'idle check ran by itself once the engine was running in park');
+  ok((await page.textContent('#callWord')) === 'Not yet', 'still no call after the idle (a misfire at idle waits for load)');
+  // Drive: roll, hard pull to 40+, slow down, stop
+  await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = Date.now(); });
+  await page.waitForFunction(() => /Hard pull/.test(document.querySelector('#stageText').textContent) || /hard pull/i.test(document.querySelector('#connLog').textContent), null, { timeout: 40000 }).catch(() => {});
+  ok(/Hard pull 1/.test(await page.textContent('#connLog')), 'drive started by itself and recorded a hard pull: ' + ((await page.textContent('#connLog')).match(/Hard pull 1[^\n]*/) || [''])[0]);
+  await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = 0; });   // slows to a stop
+  await page.waitForFunction(() => document.querySelector('#callWord').textContent !== 'Not yet', null, { timeout: 30000 }).catch(() => {});
+  ok((await page.textContent('#callWord')) !== 'Not yet', 'after the hard pull and the slow-down, codes and misfires rechecked and the call shows while still driving: ' + await page.textContent('#callWord'));
+  await page.waitForFunction(() => /^Done/.test(document.querySelector('#stageText').textContent), null, { timeout: 45000 }).catch(() => {});
+  ok(/^Done/.test(await page.textContent('#stageText')), 'stopped long enough: the drive settles by itself: ' + await page.textContent('#stageText'));
+  // Rolls again, and the scanner is unplugged mid-drive
+  await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = Date.now(); });
+  await page.waitForTimeout(6000);
+  await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = 0; window.__port0 = window.__ports[0]; window.__absent = true; window.__ports[0].kill(); });
+  const t0 = Date.now(); await page.evaluate(() => 1);
+  ok(Date.now() - t0 < 1000, 'the page keeps working after the unplug (before Dec 28 it froze)');
+  await page.waitForFunction(() => /Scanner dropped/.test(document.querySelector('#stageText').textContent), null, { timeout: 15000 }).catch(() => {});
+  ok(/Scanner dropped/.test(await page.textContent('#stageText')), 'bottom bar: ' + await page.textContent('#stageText') + ' \u00b7 ' + await page.textContent('#stageSub'));
+  const kept = await page.evaluate(() => { const h = JSON.parse(localStorage.getItem('lccVS.history')); return h[0] && { idle: !!h[0].idleAssessment, drive: !!h[0].driveAssessment, pulls: h[0].hardRuns }; });
+  ok(kept && kept.idle && kept.drive && kept.pulls >= 1, 'what was read is kept: idle, drive, ' + (kept && kept.pulls) + ' hard pull(s)');
+  // Plugged back in: it reconnects by itself and carries on with the same truck
+  await page.evaluate(() => { window.__absent = false; });
+  await page.waitForFunction(() => /Picked up where you left off/.test(document.querySelector('#toast').textContent), null, { timeout: 90000 }).catch(() => {});
+  ok(/Picked up where you left off/.test(await page.textContent('#toast')), 'plugged back in: reconnected by itself and picked up the same truck');
+  ok(await page.isVisible('#idleResult') && (await page.textContent('#callWord')) !== 'Not yet', 'same appraisal back on screen: idle result and the call (' + await page.textContent('#callWord') + ')');
+  ok((await page.$$('#hist li')).length === 1, 'one row in Recents, not a second scan');
+  await page.fill('#salePrice', '30000'); await page.waitForTimeout(300);
+  ok(await page.isVisible('#callBid') && /\$/.test(await page.textContent('#callBidAmt')), 'max bid dollars show once a sale price is in: ' + await page.textContent('#callBidAmt'));
+  ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
+  await ctx.close();
+}
+
 async function migration(browser, base) {
   console.log('\nmigration from the old apps');
   const ctx = await browser.newContext();
@@ -385,6 +459,7 @@ async function testCopy(browser, base) {
   failed += require('./auction-checks-test.js')();
   failed += require('./cel-codes-test.js')();
   failed += require('./vin-basics-test.js')();
+  failed += await require('./scanner-drop-test.js')();
   const browser = await chromium.launch();
   try {
     await migration(browser, base);
@@ -392,7 +467,7 @@ async function testCopy(browser, base) {
     for (const m of (process.env.MODES || 'codes checkin auction trade').split(' ')) await runMode(browser, base, m);
     await buyingRules(browser, base, 'auction');
     await buyingRules(browser, base, 'trade');
-    if (!process.env.MODES || /auction/.test(process.env.MODES)) await laneTrouble(browser, base);
+    if (!process.env.MODES || /auction/.test(process.env.MODES)) { await laneTrouble(browser, base); await handsFree(browser, base); }
   } catch (e) { console.log('  FAIL ' + e.message); failed++; }
   await browser.close(); server.close();
   console.log(failed ? '\n' + failed + ' check(s) failed' : '\nAll checks passed');

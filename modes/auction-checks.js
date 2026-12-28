@@ -1,14 +1,14 @@
 /* Auction checks. Owner: Jonathan. Auction mode only (modes/auction.js turns the knobs).
    What this adds on top of the shared scan:
    - Misfire cause: reads the engine's own per-cylinder misfire counters before the idle, after the idle and
-     after the lane drive, so it can tell a misfire that gets worse under load (coil or plug, cheap) from one
+     after the test drive, so it can tell a misfire that gets worse under load (coil or plug, cheap) from one
      that only shows at idle (injector or vacuum leak) and from one that is there all the time on one
      cylinder (a possible dead cylinder; Walk away on a 5.0).
-   - 6- or 10-speed: the F-150 year and engine rule, then the lane drive confirms it (the transmission's own
+   - 6- or 10-speed: the F-150 year and engine rule, then the test drive confirms it (the transmission's own
      gear reading where the truck shares it, otherwise the RPM-to-speed steps between gears).
    - Timing chain / cam phasers: cam codes are already Walk away (walkAwayCodes); this asks about a start-up
      rattle on the engines known for it.
-   - 10-speed: gears reached on the lane drive and a harsh-shift question.
+   - 10-speed: gears reached on the test drive and a harsh-shift question.
    The app calls these hooks (app.js): beforeIdle, afterIdle, afterDrive, driveExtras, gears, evaluate.
    Nothing here talks to monday.com or clears codes. */
 (function () {
@@ -27,7 +27,8 @@
     let turbo = /yes/i.test(d.turbo || '') ? true : /no/i.test(d.turbo || '') ? false : null;
     if (turbo == null && f150 && disp === '3.5') turbo = vin[7] === 'G' ? true : vin[7] === '8' ? false : null;
     if (disp === '2.7' && f150) turbo = true;
-    return { year, disp, cyl, f150, raptor, turbo, name: [disp ? disp + 'L' : '', turbo ? 'EcoBoost' : '', cyl ? 'V' + cyl : ''].filter(Boolean).join(' ') };
+    const manual = /manual|standard/i.test(d.trans || '');
+    return { year, disp, cyl, f150, raptor, turbo, manual, name: [disp ? disp + 'L' : '', turbo ? 'EcoBoost' : '', cyl ? 'V' + cyl : ''].filter(Boolean).join(' ') };
   }
   // Ford: bank 1 is cylinders 1 to half, bank 2 the rest (V8: 1-4 / 5-8, V6: 1-3 / 4-6)
   const bankOf = (cyl, n) => (n >= 6 && cyl > n / 2 ? 2 : 1);
@@ -81,7 +82,7 @@
     return { gears: null, ambiguous: true, why: e.year + ': 10-speed unless it\u2019s the 3.3 V6, and the VIN lookup didn\u2019t give the engine' };
   }
 
-  /* From the lane drive. Best: PID A4, the gear the transmission reports it's in. Otherwise the RPM-to-speed
+  /* From the test drive. Best: PID A4, the gear the transmission reports it's in. Otherwise the RPM-to-speed
      ratio: each gear holds a steady ratio, and the step from one gear to the next is smaller on the 10-speed
      (often 1.1-1.2x) than any step the 6-speed makes in town (1.3x or more). Skipped gears (1-3-5) show as a
      step bigger than any 6-speed step (about 2x). Below 8 mph the torque converter slips, so it's ignored. */
@@ -187,12 +188,12 @@
       const top = [...totals].sort((a, b) => (b.lastTrip || 0) - (a.lastTrip || 0));
       const rest = median(top.slice(1).map((x) => x.lastTrip || 0)) || 0;
       if (top[0] && (top[0].lastTrip || 0) >= 30 && top[0].lastTrip > 4 * Math.max(rest, 3))
-        return { level: 'watch', title: 'Misfire on cylinder ' + top[0].cyl + ': cause not measured yet', detail: top[0].lastTrip + ' this trip, ' + (top[0].avg10 || 0) + ' average over 10 trips. Run the idle check and the lane drive so it can tell a coil or plug from a dead cylinder.' };
+        return { level: 'watch', title: 'Misfire on cylinder ' + top[0].cyl + ': cause not measured yet', detail: top[0].lastTrip + ' this trip, ' + (top[0].avg10 || 0) + ' average over 10 trips. Run the idle check and the test drive so it can tell a coil or plug from a dead cylinder.' };
       return { level: 'good', title: 'No misfire standing out', detail: 'Counters read, no cylinder standing out.' };
     }
     if (!bad.length) {
       const sum = list.reduce((s, p) => s + (p.idle || 0) + (p.drive || 0), 0);
-      return { level: 'good', title: 'No misfires ' + (haveDrive ? 'at idle or on the lane drive' : 'during the idle'), detail: sum ? sum + ' misfires spread across all cylinders, none standing out. Normal.' : 'None counted.' };
+      return { level: 'good', title: 'No misfires ' + (haveDrive ? 'at idle or on the test drive' : 'during the idle'), detail: sum ? sum + ' misfires spread across all cylinders, none standing out. Normal.' : 'None counted.' };
     }
     // Several cylinders: something feeding the whole engine (or one bank)
     if (bad.length >= 3) {
@@ -221,8 +222,8 @@
       return { level: 'problem', title: t, detail: all + '. A misfire that stays the same at every speed and load is a cylinder not making power (valve, lifter, cam, low compression) or a completely dead coil. Only a coil swap or compression test tells them apart.' + (deadWalk ? ' On a ' + e.disp + ': we don\u2019t buy these.' : ' Get a compression test before buying.'),
         flag: { sev: deadWalk ? 'hard' : 'soft', title: deadWalk ? 'Suspected dead cylinder on a ' + e.disp + ' (cyl ' + v.c + ')' : 'Possible dead cylinder (cyl ' + v.c + ')', detail: deadWalk ? 'Steady misfire at idle and under load. We don\u2019t buy a ' + e.disp + ' with a known or suspected bad cylinder.' : 'Steady misfire at idle and under load. Compression test before buying.' } };
     }
-    if (v.kind === 'heavyIdle') return { level: 'problem', title: 'Heavy misfire on cylinder ' + v.c + ' at idle: do the lane drive', detail: all + '. Steady and heavy at idle. The lane drive tells a coil or plug (gets worse under load) from a dead cylinder (stays the same).',
-      flag: deadWalk ? { sev: 'soft', title: 'Possible dead cylinder on a ' + engineWord + ' (cyl ' + v.c + '): finish the lane drive', detail: 'If it misfires the same under load, it\u2019s Walk away.' } : null };
+    if (v.kind === 'heavyIdle') return { level: 'problem', title: 'Heavy misfire on cylinder ' + v.c + ' at idle: do the test drive', detail: all + '. Steady and heavy at idle. The test drive tells a coil or plug (gets worse under load) from a dead cylinder (stays the same).',
+      flag: deadWalk ? { sev: 'soft', title: 'Possible dead cylinder on a ' + engineWord + ' (cyl ' + v.c + '): finish the test drive', detail: 'If it misfires the same under load, it\u2019s Walk away.' } : null };
     if (v.kind === 'coil') return { level: 'watch', title: 'Coil or plug on cylinder ' + v.c + ' (cheap fix)', detail: all + '. Worse under load, which is how a weak coil or worn plug acts: the spark can\u2019t jump the gap under pressure. Not a dead cylinder.', recon: 'coil' };
     if (v.kind === 'leak') return { level: 'watch', title: 'Injector or vacuum leak near cylinder ' + v.c + ' (bank ' + v.bank + ' lean ' + (v.t > 0 ? '+' : '') + v.t + '%)', detail: all + '. Misfires at idle and smooths out under load, with that side running lean: an intake/vacuum leak or a clogged injector on that side, not the coil.', recon: 'vacuum' };
     return { level: 'watch', title: 'Injector on cylinder ' + v.c + ' likely (idle only)', detail: all + '. Misfires at idle and smooths out under load, fuel trims normal: most likely a sticking or dirty injector on that cylinder. Swap the coil first anyway; it\u2019s the cheap check.', recon: 'injector' };
@@ -239,7 +240,7 @@
       const k = rec.auctionChecks || (rec.auctionChecks = {});
       k.idleRevs = Math.round(revs(r.rpm || []));
     },
-    // More readings on the lane drive: fuel trims under load and, where the truck shares it, the gear it's in
+    // More readings on the test drive: fuel trims under load and, where the truck shares it, the gear it's in
     driveExtras(rec, OBD) {
       const trim = (d) => Math.round(((d[0] - 128) * 100 / 128) * 10) / 10;
       return [[0xa4, 'gear', OBD.decodeGear], [0x06, 'stft1', trim], [0x08, 'stft2', trim]];
@@ -264,7 +265,7 @@
     const e = engineOf(rec), rule = transRule(e), k = rec.auctionChecks || {}, dr = k.drive;
     const decoded = rec.decoded && rec.decoded.gears;
     let gears = rule.gears, src = rule.why;
-    if (!gears && dr && dr.verdict) { gears = dr.verdict; src = 'from the lane drive: ' + dr.why; }
+    if (!gears && dr && dr.verdict) { gears = dr.verdict; src = 'from the test drive: ' + dr.why; }
     if (!gears && decoded) { gears = decoded; src = 'from the VIN lookup'; }
     const conflict = !!(dr && dr.verdict && rule.gears && dr.verdict !== rule.gears);
     return { gears, src, rule, drive: dr, conflict, show: rule.ambiguous || conflict, e };
@@ -276,25 +277,26 @@
     if (!rec || !rec.scan) return { items, flags };
     const e = engineOf(rec), t = transInfo(rec), k = rec.auctionChecks || {}, ans = rec.answers || {};
     // Transmission
-    if (t.show) {
+    if (e.manual) items.push({ id: 'trans', level: 'info', title: 'Transmission: manual', detail: 'Shift checks and the hard-shift question don\u2019t apply to a manual. Feel the clutch and gears yourself.' });
+    else if (t.show) {
       const word = t.gears ? t.gears + '-speed' : 'Not known yet';
       let detail = t.src || '';
-      if (t.drive && t.drive.verdict && !t.conflict) detail += (detail ? '. ' : '') + 'Lane drive agrees (' + t.drive.why + ').';
-      else if (t.drive && !t.drive.verdict) detail += (detail ? '. ' : '') + 'Lane drive couldn\u2019t confirm: ' + t.drive.why + '.';
-      else if (!t.drive) detail += (detail ? '. ' : '') + (t.gears ? 'The lane drive double-checks it.' : 'Accelerate firmly to 35\u201345 mph on the lane drive and it works it out.');
-      if (t.conflict) { detail = 'VIN says ' + t.rule.gears + '-speed (' + t.rule.why + '), but the lane drive looked like a ' + t.drive.verdict + '-speed (' + t.drive.why + '). Check the shifter or window sticker.'; }
+      if (t.drive && t.drive.verdict && !t.conflict) detail += (detail ? '. ' : '') + 'Test drive agrees (' + t.drive.why + ').';
+      else if (t.drive && !t.drive.verdict) detail += (detail ? '. ' : '') + 'Test drive couldn\u2019t confirm: ' + t.drive.why + '.';
+      else if (!t.drive) detail += (detail ? '. ' : '') + (t.gears ? 'The test drive double-checks it.' : 'Accelerate firmly to 35\u201345 mph on the test drive and it works it out.');
+      if (t.conflict) { detail = 'VIN says ' + t.rule.gears + '-speed (' + t.rule.why + '), but the test drive looked like a ' + t.drive.verdict + '-speed (' + t.drive.why + '). Check the shifter or window sticker.'; }
       // Jonathan: we prefer 6-speeds (our buyers know the 10-speed's problems), so a 6-speed shows as a plus
-      // Only from the lane drive (no year/engine to go on, e.g. the VIN lookup is waiting for signal): a best guess
+      // Only from the test drive (no year/engine to go on, e.g. the VIN lookup is waiting for signal): a best guess
       const guess = !t.rule.gears && !!(t.drive && t.drive.verdict);
       const plus = t.gears === 6 && !t.conflict && !guess;
-      items.push({ id: 'trans', level: t.conflict || guess ? 'watch' : plus ? 'good' : t.gears ? 'info' : 'watch', big: true, title: 'Transmission: ' + (guess ? 'probably ' : '') + word + (guess ? ' (lane drive only; check the window sticker)' : plus ? ' (a plus: what our buyers want)' : ''), detail });
+      items.push({ id: 'trans', level: t.conflict || guess ? 'watch' : plus ? 'good' : t.gears ? 'info' : 'watch', big: true, title: 'Transmission: ' + (guess ? 'probably ' : '') + word + (guess ? ' (test drive only; check the window sticker)' : plus ? ' (a plus: what our buyers want)' : ''), detail });
     }
     // Misfire cause
     if (rec.idle) {
       const m = misfireCause(rec, e);
       items.push({ id: 'misfire', level: m.level, title: m.title, detail: m.detail });
       if (m.flag) flags.push(m.flag);
-    } else items.push({ id: 'misfire', level: 'info', title: 'Misfire cause: run the idle check, then the lane drive', detail: 'It reads each cylinder\u2019s misfire counter before and after each step.' });
+    } else items.push({ id: 'misfire', level: 'info', title: 'Misfire cause: run the idle check, then the test drive', detail: 'It reads each cylinder\u2019s misfire counter before and after each step.' });
     // Timing chain / cam phasers
     const camEngine = (e.disp === '3.5' && e.turbo !== false) || e.disp === '2.7' || e.disp === '5.0';
     if (camEngine) {
@@ -305,11 +307,11 @@
       items.push(it);
       if (a === 'yes') flags.push({ sev: A.rattleFlag === 'hard' ? 'hard' : 'soft', title: 'Start-up rattle (cam phasers / timing chain)', detail: '$2,000\u2013$3,500 if it\u2019s the phasers and chain.' });
     }
-    // 10-speed lane drive
-    if (t.gears === 10 && k.drive) {
+    // 10-speed test drive
+    if (t.gears === 10 && k.drive && !e.manual) {
       const dr = k.drive;
       const reached = dr.maxGear ? ord(dr.maxGear) + ' gear (transmission\u2019s own reading)' : dr.plateaus.length ? dr.plateaus.length + ' gears seen' : null;
-      if (reached) items.push({ id: 'reached', level: 'info', title: 'Lane drive reached ' + reached, detail: 'Harsh 2\u20133 and 3\u20135 shifts are the 10-speed\u2019s known complaint; the torque converter needs a steady 40+ mph to judge.' });
+      if (reached) items.push({ id: 'reached', level: 'info', title: 'Test drive reached ' + reached, detail: 'Harsh 2\u20133 and 3\u20135 shifts are the 10-speed\u2019s known complaint; the torque converter needs a steady 40+ mph to judge.' });
       const a = ans.harsh;
       items.push({ id: 'harsh', level: a === 'yes' ? 'problem' : a === 'no' ? 'good' : 'watch', title: a === 'yes' ? 'Harsh or clunky shifts on the 10-speed' : a === 'no' ? 'Shifts felt smooth' : 'Any harsh or clunky shift (2\u20133, 3\u20135)?',
         detail: a === 'yes' ? 'Often fixed with a software update and adaptive relearn at the dealer; sometimes the valve body ($$). Internal failures start this way too.' : '',
@@ -325,10 +327,10 @@
           : 'Worth checking on a ' + e.year + (e.name ? ' ' + e.name : '') + ': ' + kn.map((k) => k.title.toLowerCase()).join('; '),
         detail: kn.map((k) => k.title + '. ' + k.detail + ' (' + k.src + ')').join(' '), known: true });
     }
-    // How fast the scanner read on the lane drive
+    // How fast the scanner read on the test drive
     if (k.rate != null) {
       const slow = k.rate < 2.5;
-      items.push({ id: 'rate', level: 'info', title: 'Scanner read ' + k.rate + ' times a second on the lane drive' + (slow ? ' (slow)' : ''), detail: slow ? 'Shift checks are rough at this speed. A faster Bluetooth adapter (OBDLink CX, about $80) reads several times faster.' : 'Fast enough to see the shifts.' });
+      items.push({ id: 'rate', level: 'info', title: 'Scanner read ' + k.rate + ' times a second on the test drive' + (slow ? ' (slow)' : ''), detail: slow ? 'Shift checks are rough at this speed. A faster Bluetooth adapter (OBDLink CX, about $80) reads several times faster.' : 'Fast enough to see the shifts.' });
     }
     return { items, flags, trans: t };
   }

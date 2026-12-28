@@ -23,7 +23,7 @@
   /* ---------- Transports: each has open(), write(str), onData(cb), close(), name ---------- */
 
   class SerialTransport {
-    constructor(port) { this.port = port; this.name = 'Bluetooth'; this._cb = () => {}; this.log = () => {}; }
+    constructor(port) { this.port = port; this.name = 'Bluetooth'; this._cb = () => {}; this.log = () => {}; this.onClose = null; }
     static supported() { return !!(root.navigator && navigator.serial); }
     static async pick() {
       // Previously granted port: reconnect without the picker
@@ -72,7 +72,10 @@
           if (done) break;
           if (value) this._cb(dec.decode(value));
         }
+        this.log('Link closed');
       } catch (e) { this.log('Link read stopped: ' + (e.message || e)); }
+      // The Bluetooth link is gone (scanner unplugged, out of range): tell the app, which ignores it after its own Disconnect
+      if (this.onClose) { const f = this.onClose; this.onClose = null; try { f(); } catch (e) {} }
     }
     async write(s) { await this.writer.write(enc.encode(s)); }
     async close() {
@@ -122,13 +125,19 @@
 
   // Pretend truck for training and testing: a 2018 F-150 with a misfire and codes cleared recently
   class DemoTransport {
-    constructor(script) { this.name = 'Demo'; this._cb = () => {}; this.script = script || DEMO_TRUCK; this.device = typeof EventTarget === 'function' ? new EventTarget() : null; }
-    // Practice a scanner drop (tests): writes fail from now on and the app hears the same event a Bluetooth LE drop sends
-    drop() { this.dropped = true; if (this.device) this.device.dispatchEvent(new Event('gattserverdisconnected')); }
+    constructor(script) { this.name = 'Demo'; this._cb = () => {}; this.script = script || DEMO_TRUCK; this.device = typeof EventTarget === 'function' ? new EventTarget() : null; this.onClose = null; }
+    /* Practice a scanner drop (tests). how: 'ble' = the event a Bluetooth LE drop sends, writes fail;
+       'serial' = the classic Bluetooth (Veepeak) link closes, writes fail; 'silent' = writes go out but nothing ever answers. */
+    drop(how) {
+      this.dropped = how || 'ble';
+      if (this.dropped === 'serial') { const f = this.onClose; this.onClose = null; if (f) f(); }
+      else if (this.dropped === 'ble' && this.device) this.device.dispatchEvent(new Event('gattserverdisconnected'));
+    }
     onData(cb) { this._cb = cb; }
     async open() {}
     async write(s) {
-      if (this.dropped) throw new Error('GATT Server is disconnected');
+      if (this.dropped === 'silent') return;
+      if (this.dropped) throw new Error(this.dropped === 'serial' ? 'The device has been lost.' : 'GATT Server is disconnected');
       const cmd = s.trim().toUpperCase().replace(/\s+/g, '');
       if (cmd.startsWith('ATSH')) this.hdr = cmd.slice(4);
       if (cmd === 'ATSP0' || cmd === 'ATSH7DF') this.hdr = null;
@@ -248,9 +257,17 @@
     constructor(transport) {
       this.t = transport; this.buf = ''; this.pending = null; this.queue = Promise.resolve();
       this.protocol = null; this.isCan = true; this.log = []; this.onLog = () => {};
+      // Scanner gone: a write to the link fails, or (once watchDead is on, after the first read) it stops answering
+      // anything at all. From then on every send fails at once, so no read loop can spin, and onDead tells the app.
+      this.dead = false; this.watchDead = false; this.misses = 0; this.onDead = () => {};
       transport.onData((s) => this._onData(s));
     }
+    _markDead(why) {
+      if (this.dead) return; this.dead = true; this.onLog('Scanner lost: ' + why);
+      try { this.onDead(why); } catch (e) {}
+    }
     _onData(s) {
+      this.misses = 0;
       this.buf += s;
       if (this.pending && this.buf.includes('>')) {
         const raw = this.buf.slice(0, this.buf.indexOf('>'));
@@ -260,15 +277,17 @@
     }
     send(cmd, timeout = 4000) {
       const run = async () => {
+        if (this.dead) throw new Error('SCANNER_LOST');
         this.buf = '';
         const raw = await new Promise((resolve, reject) => {
           const timer = setTimeout(() => {
             this.pending = null;
             this.onLog('\u2192 ' + cmd + '   \u2190 no reply in ' + (timeout / 1000) + 's' + (this.buf ? ' (partial: ' + this.buf.replace(/[\r\n]+/g, ' | ').trim() + ')' : ''));
+            if (this.watchDead && ++this.misses >= 4) this._markDead('no reply to 4 commands in a row');
             reject(new Error('timeout: ' + cmd));
           }, timeout);
           this.pending = { resolve: (v) => { clearTimeout(timer); resolve(v); } };
-          this.t.write(cmd + '\r').catch((e) => { clearTimeout(timer); this.pending = null; reject(e); });
+          this.t.write(cmd + '\r').catch((e) => { clearTimeout(timer); this.pending = null; this._markDead('write failed: ' + ((e && e.message) || e)); reject(new Error('SCANNER_LOST')); });
         });
         const lines = cleanLines(raw, cmd);
         this.log.push({ cmd, raw: lines.join(' | ') });
@@ -551,10 +570,14 @@
     // Sample RPM as fast as the adapter allows, with one other reading rotated in between
     const extras = [[0x06, (d) => r.stft1.push(trim(d[0]))], [0x08, (d) => r.stft2.push(trim(d[0]))], [0x0e, (d) => r.timing.push(d[0] / 2 - 64)]]
       .filter(([pid]) => !supported.size || supported.has(pid));
-    const end = Date.now() + seconds * 1000; let k = 0;
+    const end = Date.now() + seconds * 1000; let k = 0, n = 0;
     while (Date.now() < end && !(opts.signal && opts.signal.aborted)) {
+      if (elm.dead) { r.lost = true; return r; }
+      // Auction: the truck started moving during the idle check, so stop it there and let the drive take over
+      if (opts.stopIfMoving && ++n % 4 === 0) { const sp = await get(0x0d); if (sp && sp[0] * 0.621371 >= 5) { r.moved = true; break; } }
       const d = await get(0x0c);
       if (d) { const rpm = ((d[0] << 8) + d[1]) / 4; r.rpm.push({ t: Date.now(), rpm }); onSample(rpm, 1 - (end - Date.now()) / (seconds * 1000)); }
+      else await sleep(150);   // nothing came back: never spin (a dead link answers at once, and a tight loop freezes the phone)
       if (extras.length) { const [pid, fn] = extras[k++ % extras.length]; const e = await get(pid); if (e) fn(e); }
     }
 
@@ -806,6 +829,9 @@
     // Try the one-request way first (CAN only); fall back to one PID at a time if the adapter or truck won't
     let multi = !!elm.isCan && opts.multi !== false, tries = 0, k = 0;
     while (!(opts.signal && opts.signal.aborted)) {
+      // Scanner gone mid-drive: stop and hand back what was recorded (before Dec 28 this loop spun with no pause
+      // on a dead link, which froze the phone: the crash Jonathan hit unplugging it on the test drive)
+      if (elm.dead) { r.lost = true; break; }
       const s = { t: Date.now() };
       const ex = extras.length ? extras[k++ % extras.length] : null;
       if (multi) {
@@ -824,6 +850,8 @@
         if (ex) { const d = await get(ex[0]); if (d) s[ex[1]] = ex[2](d); }
       }
       if (s.mph != null || s.rpm != null) { S.push(s); onSample(s, S); }
+      else await sleep(150);
+      if (opts.between) await opts.between(S);   // the app's mid-drive code and misfire recheck after a hard pull
       if (S.length > 20000) break;
     }
     r.end = new Date().toISOString();
@@ -852,7 +880,7 @@
   }
   // opts.lane: a short auction-lane drive (about 300 m, up to 35-45 mph) instead of a full road test
   function assessDrive(r, before, after, opts) {
-    const lane = !!(opts && opts.lane);
+    const lane = !!(opts && opts.lane), manual = !!(opts && opts.manual);
     const S = r.samples.filter((s) => s.mph != null);
     const F = []; const add = (level, title, detail, parts) => F.push({ level, title, detail: detail || '', parts });
     if (lane && (S.length < 12 || Math.max(...S.map((s) => s.mph)) < 15)) return { overall: 'watch', findings: [{ level: 'watch', title: 'Drive too short to judge', detail: 'Accelerate firmly from a stop to at least 30 mph so it shifts a couple of times.' }], stats: null };
@@ -891,20 +919,22 @@
     const minutes = Math.round((S[S.length - 1].t - S[0].t) / 60000);
     const stats = { miles: Math.round(miles * 10) / 10, minutes, maxMph: Math.round(maxMph), maxF, flares, bigFlares: big, worstFlare: Math.round(worst), gears: gears || null, cruiseWobble: cruiseWobble == null ? null : Math.round(cruiseWobble) };
 
+    if (manual) { flares = 0; big = 0; worst = 0; }
     const felt = opts && opts.felt;
     const tenNote = many ? ' Common on ' + gears + '-speed automatics.' : ' Fast modern automatics (8- and 10-speeds) often do this.';
     const howMany = flares + ' time' + (flares > 1 ? 's' : '') + ' (biggest ' + Math.round(worst) + ' RPM)';
-    if (!flares) add('good', 'Shifts looked clean', 'No RPM flares while accelerating.');
+    if (manual) add('info', 'Manual transmission: shift checks skipped', 'The clutch makes RPM jump on every shift, so the app doesn\u2019t judge shifts on a manual. Feel the clutch and gears yourself.');
+    else if (!flares) add('good', 'Shifts looked clean', 'No RPM flares while accelerating.');
     else if (felt === 'yes') add('problem', 'Slipping felt on shifts; RPM flared ' + howMany, 'You felt it slip, and the RPM backs that up. Transmission shop should look at it.', ['transmission fluid']);
     else if (big >= 3 && flares >= 5) add('problem', 'Big RPM flares on shifts: ' + howMany, 'Repeated large jumps that dropped back, a sign of slipping shifts. If it felt fine, try a fluid check and an adaptive relearn, then drive it again.', ['transmission fluid']);
     else if (felt === 'no') add('good', 'Small RPM blips on shifts, no slip felt', 'RPM blipped ' + howMany + ' and the driver felt no slipping.' + tenNote);
     else add('watch', 'RPM blipped on shifts ' + howMany, 'Short blips on a shift are usually normal.' + tenNote + ' Only a problem if you felt it slip or flare. Answer below.');
     if (flares) F[F.length - 1].flare = true;
-    if (cruiseWobble != null) {
+    if (cruiseWobble != null && !manual) {
       if (cruiseWobble > 60) add('problem', 'RPM wavering at steady highway speed', 'Typical of torque converter shudder or slip. Did you feel a rumble like driving over rumble strips?', ['transmission fluid']);
       else if (cruiseWobble > 35) add('watch', 'Slight RPM wander at cruise', 'Recheck with cruise control on a flat road.');
       else add('good', 'Steady at highway speed', '');
-    } else if (lane) add('info', 'Torque converter shudder not checked', 'Needs a steady 40+ mph, which a short lane won\u2019t allow. On light throttle at 30\u201340 mph, feel for a rumble like driving over rumble strips.');
+    } else if (lane) add('info', 'Torque converter shudder not checked', 'Needs a steady 40+ mph, which a short auction drive won\u2019t allow. On light throttle at 30\u201340 mph, feel for a rumble like driving over rumble strips.');
     else add('info', 'No steady cruise above 40 mph recorded', 'Hold a steady 45\u201365 mph for 30 seconds to check the torque converter.');
     if (maxF != null) {
       if (maxF > 230) add('problem', 'Ran hot: ' + maxF + '°F', 'Check coolant, fan, thermostat and radiator.', ['thermostat', 'coolant']);
