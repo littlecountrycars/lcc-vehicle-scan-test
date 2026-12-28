@@ -418,6 +418,7 @@
     if (current && picked()) { resumeRec = current; keepFields(); saveHist(); }   // keep what was read; same truck picks up here
     store.set(CLOG, clog.slice(-400));
     $('connectMsg').textContent = 'Lost the scanner. Check it\u2019s still plugged in, then tap Connect.';
+    if (M.autoConnect && /^(serial|choose)$/.test(store.get(LS.port, ''))) reconnectUntil = Date.now() + 180000;   // so the bar says it's looking
     if (M.autoConnect) autoConnect(180000);
     renderScreen();
     if (picked()) { stage('Scanner dropped', 'act', 'Tap Connect scanner. What was read so far is saved.'); say('Scanner dropped.'); }
