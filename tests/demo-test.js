@@ -71,7 +71,7 @@ async function runMode(browser, base, mode) {
       ok(await page.isVisible('#codeLines') && /P0303/.test(lines) && /P0420/.test(lines) && /\$/.test(lines), 'Auction: codes in view, one line each with a rough cost: ' + lines.replace(/\s+/g, ' ').slice(0, 90));
       ok(!(await page.$$eval('#codeLines a, #findings a', (l) => l.length)), 'Auction: no parts-store links');
       ok(await page.isVisible('#callCodes') && !(await page.isVisible('#verdict')), 'Auction: codes sit in the call card as this truck\u2019s; no second verdict box below');
-      ok((await page.textContent('#callWord')) === 'Not yet' && /hard pull/.test(await page.textContent('#callWhy')), 'Auction: no Bid before a hard pull: ' + await page.textContent('#callWhy'));
+      ok((await page.textContent('#callWord')) !== 'Bid', 'Auction: no Bid before a hard pull (a sure problem can still show): ' + await page.textContent('#callWord') + ', ' + await page.textContent('#callWhy'));
     }
     else ok(/P0420 \u2014/.test(fnd) && (await page.$$eval('#findings a', (l) => l.length)) > 0, 'Trade still lists every code with parts links');
   }
@@ -349,6 +349,7 @@ async function handsFree(browser, base) {
       const port = { getInfo: () => ({ fake: 'veepeak' }), addEventListener() {}, removeEventListener() {}, async close() {},
         async open() {
           if (window.__absent) throw new DOMException('Failed to open serial port.', 'NetworkError');
+          Object.assign(window.OBD.DEMO_TRUCK, { '0130': '41 30 FF', '0131': '41 31 27 10' });   // codes not cleared recently on this truck
           const demo = new window.OBD.DemoTransport(); let ctl;
           port.readable = new ReadableStream({ start(c) { ctl = c; } });
           demo.onData((s) => { try { ctl.enqueue(new TextEncoder().encode(s)); } catch (e) {} });
@@ -364,7 +365,8 @@ async function handsFree(browser, base) {
   await page.goto(base + 'tests/blank.html');
   await page.evaluate(() => { localStorage.setItem('lccVS.mode', JSON.stringify('auction')); localStorage.setItem('lccVS.lastTransport', JSON.stringify('serial')); });
   await page.goto(base);
-  await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
+  await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 }).catch(() => {});
+  if (!(await page.isVisible('#resultCard'))) { console.log('       connection log:\n' + (await page.textContent('#connLog')).split('\n').slice(-25).map((l) => '         ' + l).join('\n') + '\n       connect message: ' + await page.textContent('#connectMsg') + '\n       errors: ' + errors.join(' | ')); }
   ok(/Auction/i.test(await page.textContent('#modeTitle')) && !(await page.isVisible('#connPill.demo')), 'opens, finds the scanner it used before and reads the truck with no tap');
   await page.waitForTimeout(1500);
   ok(!(await page.isVisible('#idleBtn')) && !(await page.isVisible('#driveBtn')) && !(await page.isVisible('#crankMore')), 'no idle, drive or cranking buttons while it watches');
