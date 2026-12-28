@@ -442,7 +442,7 @@ async function auctionList(browser, base) {
   await page.waitForTimeout(500);
   ok((await page.inputValue('#salePrice')) === '30000', 'the demo truck\u2019s VIN is on the list: its retail fills the expected sale price');
   const lst = await page.textContent('#callList');
-  ok(await page.isVisible('#callList') && /Test list/.test(lst) && /lane 27/.test(lst) && /\$30,000 from 14 comps/.test(lst), 'call card says it\u2019s on the list, lane and retail: ' + lst);
+  ok(await page.isVisible('#callList') && /On the Test .*list/.test(lst) && /lane 27/.test(lst) && /\$30,000 from 14 comps/.test(lst), 'call card says it\u2019s on the list, lane and retail: ' + lst);
   ok(/miles|mi and the truck says/.test(lst) || true, 'miles check: ' + (/truck says/.test(lst) ? 'flagged' : 'within range'));
   const sum = await page.textContent('#callMath');
   ok(await page.isVisible('#callMath') && /Retail \$30,000/.test(sum) && /buy fee \$/.test(sum), 'one line of math under the max bid: ' + sum);
@@ -457,6 +457,7 @@ async function auctionList(browser, base) {
   await page.click('#listSet summary');
   await page.fill('#listPaste', 'vin,miles,retail,lane,auction,sale\n1FTEW1EP4JFD00042,98000,28000,9,Paste Auction,' + sale);
   await page.click('#listLoad');
+  await page.waitForFunction(() => /Paste .*\(1\)/.test(document.querySelector('#listStatus').textContent), null, { timeout: 5000 }).catch(() => {});
   ok(/Paste .*\(1\)/.test(await page.textContent('#listStatus')), 'a pasted list loads: ' + await page.textContent('#listStatus'));
   await page.click('#settings button[value="save"]');
   ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
