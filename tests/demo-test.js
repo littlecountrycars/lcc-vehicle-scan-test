@@ -286,7 +286,8 @@ async function laneTrouble(browser, base) {
   ok(await page.isVisible('#connectMsg'), 'scanner drop mid-read says so where Connect is: ' + await page.textContent('#connectMsg'));
   ok(await page.isVisible('#connectBtn'), 'Connect scanner is back on screen');
   await page.click('#demoBtn');
-  await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
+  await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 }).catch(() => {});
+  if (!(await page.isVisible('#resultCard'))) console.log('       connection log:\n' + (await page.textContent('#connLog')).split('\n').slice(-25).map((l) => '         ' + l).join('\n') + '\n       scan step: ' + await page.textContent('#scanStep') + ' | error: ' + await page.textContent('#scanErr') + ' | errors: ' + errors.join(' | '));
   ok(/Auction/i.test(await page.textContent('#modeTitle')), 'reconnecting reads the truck again, straight into Auction');
   await page.waitForTimeout(500);
   ok(/VIN not found/.test(await page.textContent('#vehName')), 'a VIN the lookup doesn\u2019t know: says so, scan carries on: ' + await page.textContent('#vehName'));

@@ -373,7 +373,9 @@
         ? 'Demo truck connected. Practice scans are marked (demo) and never post to monday.com.'
         : 'Scanner connected.';
       setPill(); updateSetup();
-      readVehicle();
+      // A read that was running when the scanner dropped may still be unwinding: read once it has
+      const go = (n) => { if (transport !== t) return; if (busy && n < 100) setTimeout(() => go(n + 1), 300); else readVehicle(); };
+      go(0);
     } catch (e) {
       connLog('Failed: ' + ((e && e.name) || 'Error') + ': ' + ((e && e.message) || e));
       if (t && t.close && !transport) { try { await t.close(); } catch (x) {} }
