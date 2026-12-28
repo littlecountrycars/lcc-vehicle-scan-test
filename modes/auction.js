@@ -72,6 +72,7 @@
   driveSettleSecs: 25,    // the drive is judged once it's been stopped this long (pauses at the track are shorter); rolling again carries on
   codesInCall: true,      // codes sit in the call card ("Codes on this truck"); the Health verdict box is left out
   airbagIsNote: true,     // an airbag code is noted beside the codes, never a red flag or a recon line ("we generally sell around those")
+  auctionList: true,      // before a sale: retail and the auction's buy fee scale for the trucks picked, sealed for this phone (modes/auction-list.js)
   // Engine codes: list only the ones turning on the check engine light (Jonathan, Dec 18: "I don't really want to
   // know about codes that are stored but won't throw a check engine light"). Others are only counted in one line.
   // Walk away rules (camshaft, transmission codes) still look at every code. Set false to list them all again.

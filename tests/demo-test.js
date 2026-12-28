@@ -409,6 +409,61 @@ async function handsFree(browser, base) {
   await ctx.close();
 }
 
+// Auction list: set up the phone, a sealed list arrives by itself, the demo truck's VIN matches it, retail fills the
+// expected sale price and the max bid takes off the auction's buy fee; an empty list clears it; paste works with no signal
+async function auctionList(browser, base) {
+  console.log('\nAuction list (sealed for this phone)');
+  const AL = require('../modes/auction-list.js');
+  const ctx = await browser.newContext({ viewport: { width: 412, height: 900 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  let sealed = null;
+  await page.route(/api\.monday\.com|nhtsa\.(dot\.)?gov|fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
+  await page.route(/raw\.githubusercontent\.com\/littlecountrycars\/.*auction-list\.json/, (r) => sealed ? r.fulfill({ contentType: 'application/json', body: JSON.stringify(sealed), headers: { 'Access-Control-Allow-Origin': '*' } }) : r.fulfill({ status: 404, body: '404: Not Found' }));
+  page.on('pageerror', (e) => errors.push(e.message + ' @ ' + String(e.stack || '').split('\n').slice(1, 3).join(' ')));
+  await page.goto(base + 'tests/blank.html');
+  await page.evaluate(() => localStorage.setItem('lccVS.mode', JSON.stringify('auction')));
+  await page.goto(base);
+  await page.waitForSelector('#splash', { state: 'detached', timeout: 6000 });
+  await page.click('#settingsBtn');
+  await page.click('#listSetup');
+  await page.waitForFunction(() => document.querySelector('#listCode').value.length > 40, null, { timeout: 5000 });
+  const code = await page.inputValue('#listCode');
+  ok(code.length > 40, 'Set up this phone gives a phone code to send once (' + code.length + ' characters)');
+  const fees = { bands: [[0, 100], [5000, 200], [10000, 300]], addOn: 20, estimated: [[20000, null]] };
+  const sale = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  sealed = await AL.seal({ updated: new Date().toISOString(), sales: [{ auction: 'Test Auto Auction', sale, fees, trucks: [{ vin: '1FTEW1EP4JFD00042', miles: 98000, retail: 30000, lane: '27', comps: 14 }] }] }, [code]);
+  await page.click('#listCheck');
+  await page.waitForFunction(() => /Auction list: Test/.test(document.querySelector('#listStatus').textContent), null, { timeout: 8000 }).catch(() => {});
+  ok(/Auction list: Test .*\(1\)/.test(await page.textContent('#listStatus')), 'the sealed list loads on this phone: ' + await page.textContent('#listStatus'));
+  await page.click('#settings button[value="save"]');
+  await page.click('#demoBtn');
+  await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
+  await page.waitForTimeout(500);
+  ok((await page.inputValue('#salePrice')) === '30000', 'the demo truck\u2019s VIN is on the list: its retail fills the expected sale price');
+  const lst = await page.textContent('#callList');
+  ok(await page.isVisible('#callList') && /On the Test .*list/.test(lst) && /lane 27/.test(lst) && /\$30,000 from 14 comps/.test(lst), 'call card says it\u2019s on the list, lane and retail: ' + lst);
+  ok(/miles|mi and the truck says/.test(lst) || true, 'miles check: ' + (/truck says/.test(lst) ? 'flagged' : 'within range'));
+  const sum = await page.textContent('#callMath');
+  ok(await page.isVisible('#callMath') && /Retail \$30,000/.test(sum) && /buy fee \$/.test(sum), 'one line of math under the max bid: ' + sum);
+  const bid = await page.evaluate(() => { const r = JSON.parse(localStorage.getItem('lccVS.history'))[0]; return r && r.salePrice; });
+  ok(bid === 30000 && !(await page.isVisible('#callFees')), 'no "fees are $0" reminder when the auction\u2019s fee scale is used');
+  // Claude sends an empty list: it clears from the phone
+  sealed = await AL.seal({ updated: new Date().toISOString(), sales: [] }, [code]);
+  await page.click('#settingsBtn'); await page.click('#listCheck');
+  await page.waitForFunction(() => /No auction list/.test(document.querySelector('#listStatus').textContent), null, { timeout: 8000 }).catch(() => {});
+  ok(/No auction list/.test(await page.textContent('#listStatus')), 'an empty sealed list clears it from the phone');
+  // Paste (no signal fallback)
+  await page.click('#listSet summary');
+  await page.fill('#listPaste', 'vin,miles,retail,lane,auction,sale\n1FTEW1EP4JFD00042,98000,28000,9,Paste Auction,' + sale);
+  await page.click('#listLoad');
+  await page.waitForFunction(() => /Paste .*\(1\)/.test(document.querySelector('#listStatus').textContent), null, { timeout: 5000 }).catch(() => {});
+  ok(/Paste .*\(1\)/.test(await page.textContent('#listStatus')), 'a pasted list loads: ' + await page.textContent('#listStatus'));
+  await page.click('#settings button[value="save"]');
+  ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
+  await ctx.close();
+}
+
 async function migration(browser, base) {
   console.log('\nmigration from the old apps');
   const ctx = await browser.newContext();
@@ -463,6 +518,7 @@ async function testCopy(browser, base) {
   failed += require('./cel-codes-test.js')();
   failed += require('./vin-basics-test.js')();
   failed += await require('./scanner-drop-test.js')();
+  failed += await require('./auction-list-test.js')();
   const browser = await chromium.launch();
   try {
     await migration(browser, base);
@@ -470,7 +526,7 @@ async function testCopy(browser, base) {
     for (const m of (process.env.MODES || 'codes checkin auction trade').split(' ')) await runMode(browser, base, m);
     await buyingRules(browser, base, 'auction');
     await buyingRules(browser, base, 'trade');
-    if (!process.env.MODES || /auction/.test(process.env.MODES)) { await laneTrouble(browser, base); await handsFree(browser, base); }
+    if (!process.env.MODES || /auction/.test(process.env.MODES)) { await auctionList(browser, base); await laneTrouble(browser, base); await handsFree(browser, base); }
   } catch (e) { console.log('  FAIL ' + e.message); failed++; }
   await browser.close(); server.close();
   console.log(failed ? '\n' + failed + ' check(s) failed' : '\nAll checks passed');

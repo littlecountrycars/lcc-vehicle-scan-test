@@ -233,6 +233,7 @@
     }
     show($('scoutBtn'), !!M.scout); show($('scoutCallBtn'), !!M.scout);
     syncSay(); show($('sayBtn'), !!M.readOut); show($('photoBtn'), !!M.runSheetPhoto);
+    if (typeof renderListStatus === 'function' && window.LCC_AUCTION_LIST) renderListStatus();
     // Compact modes (Auction): detail folds start closed, and the sale price sits in the call card at the top
     const tight = !!M.compact && picked();
     document.body.classList.toggle('compact', tight);
@@ -282,6 +283,7 @@
     }
     applyMode();
     if (first) lastSaid = '';
+    applyListed(current);
     renderScan(); prepIdle(); renderEstimate(); renderFacts(); renderChecks(); stageNow(); showPhoto(current);
     if (isBid()) { renderBid(); renderCall(); }
     if (isMonday()) lookupMatch();
@@ -661,6 +663,74 @@
         else still = 0;
       }
     } finally { watching = false; }
+  }
+
+  /* ---------- Auction lists (modes/auction-list.js): retail and buy fees, sealed for this phone ---------- */
+  const AL = window.LCC_AUCTION_LIST, LIST = P + 'auctionLists', KEYDB = P.replace('.', '') + '-keys';
+  let alist = AL ? AL.prune(store.get(LIST, null)) : null, listMsg = '';
+  const shortAuction = (a) => String(a || 'auction').replace(/\s*auto auction/i, '').replace(/\s*auction/i, '') || 'auction';
+  const listUrl = () => 'https://raw.githubusercontent.com/littlecountrycars/' + (TEST ? 'lcc-vehicle-scan-test' : 'lcc-vehicle-scan') + '/auction-lists/auction-list.json';
+  function keyDb() { return new Promise((res, rej) => { const r = indexedDB.open(KEYDB, 1); r.onupgradeneeded = () => r.result.createObjectStore('k'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+  async function keyOp(mode, fn) { const db = await keyDb(); return new Promise((res, rej) => { const tx = db.transaction('k', mode), st = tx.objectStore('k'); const q = fn(st); tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error); }); }
+  const getPhoneKey = () => keyOp('readonly', (st) => st.get('phone')).catch(() => null);
+  function saveList(l) { alist = l && AL.count(l) ? l : null; if (alist) store.set(LIST, alist); else localStorage.removeItem(LIST); renderListStatus(); if (current && current.mode) { applyListed(current); if (isBid()) { renderBid(); renderCall(); } } }
+  function listWords() {
+    if (!alist || !AL.count(alist)) return '';
+    const fmt = (d) => new Date(d + 'T12:00:00').toLocaleDateString([], { month: 'short', day: 'numeric' });
+    return 'Auction list: ' + alist.sales.map((s) => shortAuction(s.auction) + ' ' + (s.sale ? fmt(s.sale) : '') + ' (' + (s.trucks || []).length + ')').join(', ') +
+      (alist.updated ? ' \u00b7 updated ' + new Date(alist.updated).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
+  }
+  async function renderListStatus() {
+    if (!AL) return;
+    const k = await getPhoneKey();
+    $('listStatus').textContent = [listWords() || 'No auction list on this phone.', k ? '' : 'This phone isn\u2019t set up yet.', listMsg].filter(Boolean).join(' ');
+    $('listSetup').textContent = k ? 'Show this phone\u2019s code' : 'Set up this phone';
+    const lw = listWords(); $('listLine').textContent = lw; show($('listLine'), !!lw && M.id === 'auction' && !!M.auctionList);
+  }
+  // Fetch the sealed list (when there's signal) and open it with this phone's key; the copy on the phone is used with no signal
+  let listChecked = 0;
+  async function checkList(manual) {
+    if (!AL || !(MODES.auction && MODES.auction.auctionList)) return;
+    if (!navigator.onLine) { if (manual) { listMsg = 'No signal; using the list already on the phone.'; renderListStatus(); } return; }
+    const k = await getPhoneKey(); if (!k) { if (manual) { listMsg = 'Set up this phone first.'; renderListStatus(); } return; }
+    listChecked = Date.now();
+    try {
+      const res = await fetch(listUrl() + '?t=' + Date.now(), { cache: 'no-store' });
+      if (res.status === 404) { listMsg = manual ? 'No list waiting.' : ''; renderListStatus(); return; }
+      const plain = await AL.open(await res.json(), k.pair, k.code);
+      if (!plain) { listMsg = 'The waiting list isn\u2019t sealed for this phone yet.'; renderListStatus(); return; }
+      listMsg = ''; saveList(AL.prune(plain));
+      if (manual) toast(AL.count(alist || {}) ? 'Auction list loaded: ' + AL.count(alist) + ' vehicles.' : 'No vehicles on the list; cleared it from this phone.');
+    } catch (e) { listMsg = manual ? 'Couldn\u2019t get the list: ' + ((e && e.message) || 'error') : ''; renderListStatus(); }
+  }
+  // The truck on screen: is it on the list? Fills the expected sale price with the retail (unless one was typed)
+  function applyListed(rec) {
+    if (!AL || !rec || !modeOf(rec).auctionList) return;
+    const t = AL.find(alist, rec.vin);
+    if (!t) { if (rec.listed && rec.salePrice === rec.listed.retail && !rec.priceTyped) rec.salePrice = null; rec.listed = null; }
+    else {
+      rec.listed = { retail: t.retail, miles: t.miles || null, auction: t.auction, sale: t.sale, lane: t.lane || '', comps: t.comps || null, notes: t.notes || '', fees: t.fees || null };
+      if (t.retail && !rec.priceTyped && !(+rec.salePrice && rec.salePrice !== t.retail)) rec.salePrice = t.retail;
+      if (t.lane && !rec.stockTyped && !rec.stock) rec.stock = String(t.lane);
+    }
+    if (rec === current) $('salePrice').value = rec.salePrice || '';
+  }
+  function renderListed(c) {
+    const L = current && current.listed;
+    const parts = L ? ['On the ' + shortAuction(L.auction) + (L.sale ? ' ' + new Date(L.sale + 'T12:00:00').toLocaleDateString([], { month: 'short', day: 'numeric' }) : '') + ' list',
+      L.lane ? 'lane ' + L.lane : '', 'retail ' + money(L.retail) + (L.comps ? ' from ' + L.comps + ' comps' : '')].filter(Boolean) : [];
+    let warn = '';
+    if (L && L.miles && current.miles && Math.abs(current.miles - L.miles) > 2500) warn = ' The list says ' + (+L.miles).toLocaleString() + ' mi and the truck says ' + (+current.miles).toLocaleString() + ': check the retail.';
+    $('callList').textContent = L ? parts.join(' \u00b7 ') + '.' + warn + (L.notes ? ' ' + L.notes : '') : ''; show($('callList'), !!L);
+    const mb = c && c.mb, sum = $('callMath');
+    if (mb && M.compact) {
+      const bits = [(mb.listed ? 'Retail ' : '') + money(mb.sale), '\u2212 repairs ' + money(mb.recon), '\u2212 profit ' + money(mb.profit)];
+      if (mb.superCab) bits.push('\u2212 SuperCab ' + money(mb.superCab));
+      if (mb.buyFee != null) bits.push('\u2212 buy fee ' + money(mb.buyFee) + (mb.feeEst ? ' (est.)' : ''));
+      if (mb.fees) bits.push('\u2212 fees ' + money(mb.fees));
+      sum.textContent = bits.join(' ') + ' = ' + (mb.bid > 0 ? money(mb.bid) : 'none');
+    }
+    show(sum, !!(mb && M.compact));
   }
 
   /* ---------- Auction extras ---------- */
@@ -1134,8 +1204,14 @@
     const m = modeOf(rec), p = per(m.id);
     const recon = estTotal(rec), profit = p.minProfit, fees = p.fees;
     const superCab = p.superCabOff && m.superCabOff != null && isSuperCab(rec) ? p.superCabOff : 0;
-    const bid = sale - recon - profit - superCab - fees;
     const payoff = +rec.payoff || 0;
+    // On an auction list with the auction's fee scale: the fee depends on the bid, so solve for the bid that fits
+    const scale = m.auctionList && rec.listed && rec.listed.fees;
+    if (scale) {
+      const room = sale - recon - profit - superCab - fees, w = window.LCC_AUCTION_LIST.bidWithFee(room, scale);
+      return { sale, recon, profit, superCab, fees, buyFee: w.fee, feeEst: w.est, auction: rec.listed.auction, bid: w.bid, payoff, equity: null, listed: true };
+    }
+    const bid = sale - recon - profit - superCab - fees;
     return { sale, recon, profit, superCab, fees, bid, payoff, equity: payoff ? bid - payoff : null };
   }
   function theCall(rec) {
@@ -1178,7 +1254,8 @@
       b.onclick = () => { ul.classList.add('all'); li.remove(); }; li.appendChild(b); ul.appendChild(li);
     }
     show($('callBid'), !!c.mb);
-    show($('callFees'), !!(M.feesReminder && !per().fees));
+    show($('callFees'), !!(M.feesReminder && !per().fees && !(c.mb && c.mb.buyFee != null) && !(current.listed && current.listed.fees)));
+    renderListed(c);
     renderOutcome();
     sayCall(c);
     show($('scoutCallBtn'), !!M.scout && !c.mb);
@@ -1198,7 +1275,8 @@
     row(M.estimateName + ' (this vehicle)', '\u2212 ' + money(mb.recon));
     row(M.id === 'trade' ? 'Gross wanted' : 'Minimum profit', '\u2212 ' + money(mb.profit));
     if (mb.superCab) row('SuperCab', '\u2212 ' + money(mb.superCab));
-    if (mb.fees) row(M.feesName, '\u2212 ' + money(mb.fees));
+    if (mb.buyFee) row('Buy fee, ' + shortAuction(mb.auction) + (mb.feeEst ? ' (estimate)' : ' (from past bills)'), '\u2212 ' + money(mb.buyFee));
+    if (mb.fees) row(mb.buyFee != null ? 'Transport and other fees' : M.feesName, '\u2212 ' + money(mb.fees));
     row(M.resultName, mb.bid > 0 ? money(mb.bid) : 'None', 'tot');
     if (mb.equity != null) { row('Payoff', '\u2212 ' + money(mb.payoff)); row(mb.equity >= 0 ? 'Customer equity' : 'Upside down', money(Math.abs(mb.equity)), 'tot'); }
   }
@@ -1262,6 +1340,7 @@
     if (busy) return;
     keepFields();
     current = rec; M = modeOf(rec); match = null; pickOpen = false; lastDrive = null;
+    applyListed(rec);
     applyMode(); renderVehicle(); renderScan(); prepIdle(); renderEstimate(); renderChecks(); stageNow(); showPhoto(rec);
     $('notes').value = rec.notes || ''; $('salePrice').value = rec.salePrice || ''; $('payoff').value = rec.payoff || '';
     if (isBid()) { renderBid(); renderCall(); }
@@ -1764,6 +1843,23 @@
       busy = false; setPill(); $('clearBtn').disabled = false; $('clearBtn').textContent = 'Clear codes\u2026';
     }
   };
+  $('salePrice').addEventListener('input', () => { if (current) current.priceTyped = true; });
+  if (AL) {
+    $('listSetup').onclick = async () => {
+      let k = await getPhoneKey();
+      if (!k) { const made = await AL.makePhoneKey(); await keyOp('readwrite', (st) => st.put({ pair: made.pair, code: made.code, kid: made.kid, at: new Date().toISOString() }, 'phone')); k = await getPhoneKey(); connLog('Auction lists: this phone set up'); }
+      $('listCode').value = k.code; show($('listCodeBox')); renderListStatus();
+    };
+    $('listCopy').onclick = () => { try { navigator.clipboard.writeText($('listCode').value); $('listCopy').textContent = 'Copied'; setTimeout(() => { $('listCopy').textContent = 'Copy code'; }, 2000); } catch (e) {} };
+    $('listCheck').onclick = () => checkList(true);
+    $('listLoad').onclick = () => {
+      try { const l = AL.parsePaste($('listPaste').value); saveList(AL.prune(AL.merge(alist, l))); $('listPaste').value = ''; listMsg = ''; toast('Pasted list loaded: ' + AL.count(alist || {}) + ' vehicles.'); }
+      catch (e) { listMsg = 'Couldn\u2019t read that: ' + e.message; renderListStatus(); }
+    };
+    $('listClear').onclick = () => { saveList(null); listMsg = 'Cleared from this phone.'; renderListStatus(); };
+    window.addEventListener('online', () => checkList(false));
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - listChecked > 10 * 60000) checkList(false); });
+  }
   $('nextBtn').onclick = nextVehicle; $('nextTop').onclick = nextVehicle;
   $('feltYes').onclick = () => felt('yes'); $('feltNo').onclick = () => felt('no');
   $('sumClose').onclick = () => $('sumDlg').close();
@@ -1826,6 +1922,7 @@
   const sm = supportMsg(); if (sm) err($('connectErr'), sm);
   if (!('bluetooth' in navigator)) show($('bleBtn'), false);
   purgeOld(); setPill(); applyMode(); takeFromLink(); setTimeout(retryPending, 3000);
+  if (AL) { if (alist && !AL.count(alist)) saveList(null); renderListStatus(); setTimeout(() => checkList(false), 1500); }
   { const linkMode = new URLSearchParams(location.search).get('mode'), next = MODES[linkMode] ? linkMode : store.get(LS.mode, '');
     if (MODES[next] && MODES[next].autoConnect) setTimeout(() => autoConnect(60000), 300); }
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
