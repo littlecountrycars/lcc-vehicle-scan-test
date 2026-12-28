@@ -362,10 +362,12 @@
       }
       transport = t; elm = e2;
       reconnectUntil = 0; clearTimeout(reconnectTimer);
-      e2.onDead = () => { connLog('Scanner stopped answering'); lost(); };
-      if ('onClose' in t) t.onClose = () => { connLog('Bluetooth link closed'); lost(); };
-      if (t.port) t.port.addEventListener('disconnect', () => { connLog('Android reported the scanner disconnected'); lost(); });
-      if (t.device) t.device.addEventListener('gattserverdisconnected', () => { connLog('Bluetooth LE scanner disconnected'); lost(); });
+      // Only this connection's own drop counts: an older, dead connection finishing up must not cut the new one
+      const mine = (why) => () => { if (transport !== t) return; connLog(why); lost(); };
+      e2.onDead = mine('Scanner stopped answering');
+      if ('onClose' in t) t.onClose = mine('Bluetooth link closed');
+      if (t.port) t.port.addEventListener('disconnect', mine('Android reported the scanner disconnected'));
+      if (t.device) t.device.addEventListener('gattserverdisconnected', mine('Bluetooth LE scanner disconnected'));
       store.set(LS.port, kind);
       connLog('Connected');
       $('helpBox').open = false;
