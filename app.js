@@ -501,6 +501,9 @@
       busy = false; setPill();
       setTimeout(() => show($('scanProgress'), false), 800);
       if (resumeAfter) { const b = resumeAfter; resumeAfter = null; loadRecord(b); toast('Scanner back on the same truck. Picked up where you left off.'); say('Scanner back.'); }
+      // The mode was picked while the read was still busy, so the step watcher (auto idle and drive) couldn't start
+      // then; start it now. Before Dec 28 nothing did, which is likely why the idle never started by itself on the lot.
+      else if (current && picked()) stageNow();
     }
   }
   let resumeAfter = null;
