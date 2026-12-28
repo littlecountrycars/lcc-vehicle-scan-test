@@ -868,6 +868,7 @@
     show($('checksBox'), inCall); show($('checksCard'), on && !inCall);
     if (!on) return;
     (inCall ? $('checksBox') : $('checksCard')).appendChild($('checksList'));
+    $('checksList').style.marginTop = inCall ? '6px' : ''; // same spacing as before inside the call card
     $(inCall ? 'checksBoxTitle' : 'checksTitle').textContent = M.checksName || 'Checks';
     const ev = M.checks.evaluate(current), ul = $('checksList'); ul.textContent = '';
     // Compact: what needs a look (or a question) first; the fine ones fold into "More checks"; details on tap
