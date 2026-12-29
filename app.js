@@ -694,14 +694,18 @@
     if (!navigator.onLine) { if (manual) { listMsg = 'No signal; using the list already on the phone.'; renderListStatus(); } return; }
     const k = await getPhoneKey(); if (!k) { if (manual) { listMsg = 'Set up this phone first.'; renderListStatus(); } return; }
     listChecked = Date.now();
+    // The answer goes in the Settings box itself: a toast sits behind the open Settings window, so a tap that
+    // found the same list looked like the button did nothing (Jonathan, Dec 29)
+    const btn = $('listCheck'); if (manual) { btn.textContent = 'Checking\u2026'; listMsg = ''; renderListStatus(); }
     try {
       const res = await fetch(listUrl() + '?t=' + Date.now(), { cache: 'no-store' });
       if (res.status === 404) { listMsg = manual ? 'No list waiting.' : ''; renderListStatus(); return; }
       const plain = await AL.open(await res.json(), k.pair, k.code);
       if (!plain) { listMsg = 'The waiting list isn\u2019t sealed for this phone yet.'; renderListStatus(); return; }
-      listMsg = ''; saveList(AL.prune(plain));
-      if (manual) toast(AL.count(alist || {}) ? 'Auction list loaded: ' + AL.count(alist) + ' vehicles.' : 'No vehicles on the list; cleared it from this phone.');
+      listMsg = manual ? (AL.count(AL.prune(plain)) ? 'Checked just now: this is the newest list.' : 'Checked just now: no vehicles waiting, so the list was cleared.') : '';
+      saveList(AL.prune(plain));
     } catch (e) { listMsg = manual ? 'Couldn\u2019t get the list: ' + ((e && e.message) || 'error') : ''; renderListStatus(); }
+    finally { if (manual) btn.textContent = 'Check for a new list'; }
   }
   // The truck on screen: is it on the list? Fills the expected sale price with the retail (unless one was typed)
   function applyListed(rec) {
