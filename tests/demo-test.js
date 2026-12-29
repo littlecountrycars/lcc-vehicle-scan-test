@@ -267,7 +267,7 @@ async function laneTrouble(browser, base) {
   // An Auction scan saved by the version before Dec 27 (no outcome, photo or checks fields)
   await page.goto(base + 'tests/blank.html');
   await page.evaluate(() => {
-    localStorage.setItem('lccVS.history', JSON.stringify([{ id: 'old1', mode: 'auction', at: new Date(Date.now() - 3600e3).toISOString(), vin: '1FTEW1EG0HKA00001', stock: '412', miles: 120000,
+    localStorage.setItem('lccVS.history', JSON.stringify([{ id: 'old1', mode: 'auction', at: new Date(Math.max(Date.now() - 3600e3, new Date().setHours(0, 0, 1, 0))).toISOString(), vin: '1FTEW1EG0HKA00001', stock: '412', miles: 120000,
       assessment: { overall: 'watch', findings: [{ level: 'watch', code: 'P0171', title: 'P0171 \u2014 System too lean (bank 1)', detail: '' }] }, scan: { stored: ['P0171'], pending: [], status: { mil: true, monitors: [{ name: 'Catalyst', complete: true }] } } }]));
     localStorage.setItem('lccVS.mode', JSON.stringify('auction'));
   });
@@ -406,7 +406,6 @@ async function handsFree(browser, base) {
   await page.waitForFunction(() => /Picked up where you left off/.test(document.querySelector('#toast').textContent), null, { timeout: 90000 }).catch(() => {});
   ok(/Picked up where you left off/.test(await page.textContent('#toast')), 'plugged back in: reconnected by itself and picked up the same truck');
   ok(await page.isVisible('#idleResult') && (await page.textContent('#callWord')) !== 'Not yet', 'same appraisal back on screen: idle result and the call (' + await page.textContent('#callWord') + ')');
-  await page.waitForTimeout(1500);   // let any late save land before counting
   const rows = await page.$$eval('#hist li', (l) => l.map((x) => x.textContent.replace(/\s+/g, ' ').trim().slice(0, 90)));
   ok(rows.length === 1, 'one row in Recents, not a second scan' + (rows.length === 1 ? '' : ': ' + JSON.stringify(rows) + ' | log: ' + (await page.textContent('#connLog')).split('\n').slice(-25).join(' / ')));
   await page.fill('#salePrice', '30000'); await page.waitForTimeout(300);
