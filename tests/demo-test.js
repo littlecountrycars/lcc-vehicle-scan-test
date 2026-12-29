@@ -310,6 +310,7 @@ async function laneTrouble(browser, base) {
   ok((await page.inputValue('#salePrice')) === '' && !(await page.isVisible('#callPhoto')) && !/Passed|Bought/.test(await page.textContent('#outcomeText')),
     'nothing carries over from the first truck (sale price, photo, Passed)');
   ok(!/Scanned before/.test(await page.textContent('#codeLines')), 'a different truck isn\u2019t called a rescan');
+  await page.waitForFunction(() => document.querySelectorAll('#hist li').length >= 3, null, { timeout: 5000 }).catch(() => {});   // the row saves just after the read
   const rows = await page.$$eval('#hist li', (l) => l.map((x) => x.textContent));
   ok(rows.length === 3 && rows.some((r) => /Passed/.test(r)), 'Recents: the old scan and both trucks, first one marked Passed (' + rows.length + ' rows)');
   // Truck 3: the truck doesn't give its VIN
@@ -318,6 +319,7 @@ async function laneTrouble(browser, base) {
   await page.click('#rescanBtn');
   await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
   ok(/Couldn.t read the VIN/.test(await page.textContent('#autoNote')), 'no VIN from the truck: asks to note it from the dash');
+  await page.waitForFunction(() => document.querySelectorAll('#hist li').length >= 4, null, { timeout: 5000 }).catch(() => {});
   ok((await page.$$('#hist li')).length === 4, 'a truck with no VIN gets its own row, not merged with another');
 
   // Phone storage fills up: the oldest scans go to make room, and it says so; if even this one won't fit, it says that
@@ -404,6 +406,7 @@ async function handsFree(browser, base) {
   await page.waitForFunction(() => /Picked up where you left off/.test(document.querySelector('#toast').textContent), null, { timeout: 90000 }).catch(() => {});
   ok(/Picked up where you left off/.test(await page.textContent('#toast')), 'plugged back in: reconnected by itself and picked up the same truck');
   ok(await page.isVisible('#idleResult') && (await page.textContent('#callWord')) !== 'Not yet', 'same appraisal back on screen: idle result and the call (' + await page.textContent('#callWord') + ')');
+  await page.waitForTimeout(1500);   // let any late save land before counting
   const rows = await page.$$eval('#hist li', (l) => l.map((x) => x.textContent.replace(/\s+/g, ' ').trim().slice(0, 90)));
   ok(rows.length === 1, 'one row in Recents, not a second scan' + (rows.length === 1 ? '' : ': ' + JSON.stringify(rows) + ' | log: ' + (await page.textContent('#connLog')).split('\n').slice(-25).join(' / ')));
   await page.fill('#salePrice', '30000'); await page.waitForTimeout(300);
