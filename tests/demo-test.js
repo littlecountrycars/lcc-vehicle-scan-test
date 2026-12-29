@@ -436,6 +436,9 @@ async function auctionList(browser, base) {
   await page.click('#listCheck');
   await page.waitForFunction(() => /Auction list: Test/.test(document.querySelector('#listStatus').textContent), null, { timeout: 8000 }).catch(() => {});
   ok(/Auction list: Test .*\(1\)/.test(await page.textContent('#listStatus')), 'the sealed list loads on this phone: ' + await page.textContent('#listStatus'));
+  await page.click('#listCheck');   // a second tap finds the same list: it must say so in Settings, not in a toast behind it
+  await page.waitForFunction(() => /Checked just now/.test(document.querySelector('#listStatus').textContent), null, { timeout: 8000 }).catch(() => {});
+  ok(/Checked just now/.test(await page.textContent('#listStatus')) && (await page.textContent('#listCheck')) === 'Check for a new list', 'checking again says so inside Settings: ' + await page.textContent('#listStatus'));
   await page.click('#settings button[value="save"]');
   await page.click('#demoBtn');
   await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
