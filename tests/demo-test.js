@@ -10,6 +10,12 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
+// Auction keeps price, fees, checks questions and Bought/Passed in a closed "Price and notes" section (Dec 30). Most
+// checks below type a price or tap Bought, so every page opens it, except where a check sets window.__keepFold first.
+const openPriceFold = () => document.addEventListener('DOMContentLoaded', () => { if (!window.__keepFold) { const d = document.getElementById('priceFold'); if (d) d.open = true; } });
+const launch = chromium.launch.bind(chromium);
+chromium.launch = async (...a) => { const b = await launch(...a), nc = b.newContext.bind(b);
+  b.newContext = async (...c) => { const ctx = await nc(...c); await ctx.addInitScript(openPriceFold); return ctx; }; return b; };
 
 const ROOT = path.resolve(__dirname, '..');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
@@ -124,9 +130,18 @@ async function runMode(browser, base, mode) {
   }
   if (mode !== 'codes') {
   await page.click('#driveBtn');
-  await page.waitForTimeout(mode === 'auction' ? 20000 : 14000);   // Auction: long enough for a hard pull to 40+ mph
-  await page.click('#driveEnd');
-  await page.waitForSelector('#driveResult:not(.hidden)', { timeout: 30000 });
+  if (mode === 'auction') {
+    // Auction: a hard pull to 40+ mph, then it keeps rolling at 55: it waits for one steady cruise stretch (misfire
+    // counters before and after), then finishes by itself
+    await page.waitForFunction(() => document.getElementById('driveLive').classList.contains('hidden') && !document.getElementById('driveResult').classList.contains('hidden'), null, { timeout: 90000 });
+    const dr = (await page.textContent('#driveVerdict')) + ' ' + (await page.textContent('#driveFindings'));
+    ok(/cylinder 3 at cruise: likely coil or plug/.test(dr), 'cruise misfire check: the demo truck\u2019s cylinder 3 rises at a steady 55 mph and is named: ' + dr.replace(/\s+/g, ' ').slice(0, 120));
+    ok(/Cruise misfire check: \d+ s at \d+ mph, cyl 3 \+\d+/.test(await page.textContent('#connLog')), 'the counters before and after the stretch are logged');
+  } else {
+    await page.waitForTimeout(14000);
+    await page.click('#driveEnd');
+    await page.waitForSelector('#driveResult:not(.hidden)', { timeout: 30000 });
+  }
   ok(true, 'drive recorded: ' + (await page.textContent('#driveVerdict')).trim());
   if (mode === 'checkin') {
     ok(await page.isVisible('#feltBox'), 'shift blip asks whether it felt like it slipped');
@@ -166,7 +181,10 @@ async function runMode(browser, base, mode) {
   }
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, mode + '.png'), fullPage: true });
   if (mode === 'auction' || mode === 'trade') {
+    // Measured as he sees it: the Price and notes section closed (Auction; other modes show it open)
+    await page.evaluate(() => { const d = document.getElementById('priceFold'); if (d && !d.classList.contains('nofold')) d.open = false; });
     const h = await page.evaluate(() => document.documentElement.scrollHeight);
+    await page.evaluate(() => { const d = document.getElementById('priceFold'); if (d) d.open = true; });
     ok(true, 'page length after the drive: ' + h + ' px (' + (h / 900).toFixed(1) + ' phone screens)');
     const parts = await page.evaluate(() => [...document.querySelectorAll('header, main > section')].filter((e) => e.offsetHeight).map((e) => (e.id || e.tagName) + ' ' + e.offsetHeight).join(', '));
     console.log('       parts: ' + parts);
@@ -387,12 +405,20 @@ async function handsFree(browser, base) {
   ok(!(await page.isVisible('#idleBtn')) && !(await page.isVisible('#driveBtn')) && !(await page.isVisible('#crankMore')), 'no idle, drive or cranking buttons while it watches');
   ok((await page.textContent('#callWord')) === 'Not yet', 'no call yet: ' + await page.textContent('#callWhy'));
   ok(/Start the truck/.test(await page.textContent('#stageText')), 'bottom bar: ' + await page.textContent('#stageText'));
-  // Start the engine and sit there: the idle check runs by itself
-  await page.evaluate(() => { window.OBD.DEMO_TRUCK.demoRunning = true; });
+  // Start the engine and pull away at once (no idle test in park), then stop at a light (Dec 30: "Should it recognize
+  // I'm idle and run the idle test?")
+  await page.evaluate(() => { window.OBD.DEMO_TRUCK.demoRunning = true; window.OBD.DEMO_TRUCK.driveAt = Date.now(); });
+  await page.waitForFunction(() => !document.getElementById('driveLive').classList.contains('hidden'), null, { timeout: 15000 }).catch(() => {});
+  ok(await page.isVisible('#driveLive') && await page.$eval('#driveCard', (e) => e.nextElementSibling && e.nextElementSibling.id === 'callCard'), 'the drive takes the top of the screen while it runs');
+  ok(await page.isVisible('#stageEnd') && /End test drive/.test(await page.textContent('#stageEnd')), 'the bottom bar is the End test drive button while it drives, always on screen');
+  ok(/\(tap\)|No codes read/.test(await page.textContent('#callCodesHead')) && !(await page.isVisible('#codeRows')), 'codes shrink to one line during the test: ' + await page.textContent('#callCodesHead'));
+  await page.waitForTimeout(4000);
+  await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = 0; });   // stopped, idling
   await page.waitForSelector('#idleResult:not(.hidden)', { timeout: 60000 }).catch(() => {});
-  ok(await page.isVisible('#idleResult'), 'idle check ran by itself once the engine was running in park');
+  ok(await page.isVisible('#idleResult'), 'stopped and idling mid-drive: the idle test ran by itself');
+  ok(await page.evaluate(() => JSON.parse(localStorage.getItem('lccVS.history'))[0].idleAssessment.atStop === true), 'marked as taken at a stop (maybe in gear), so it can\u2019t be a red flag by itself');
   ok((await page.textContent('#callWord')) === 'Not yet', 'still no call after the idle (a misfire at idle waits for load)');
-  // Drive: roll, hard pull to 40+, slow down, stop
+  // Drives on: roll, hard pull to 40+
   await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = Date.now(); });
   await page.waitForFunction(() => /Hard pull/.test(document.querySelector('#stageText').textContent) || /hard pull/i.test(document.querySelector('#connLog').textContent), null, { timeout: 40000 }).catch(() => {});
   ok(/Hard pull 1/.test(await page.textContent('#connLog')), 'drive started by itself and recorded a hard pull: ' + ((await page.textContent('#connLog')).match(/Hard pull 1[^\n]*/) || [''])[0]);
@@ -402,12 +428,24 @@ async function handsFree(browser, base) {
   const doneIn = Math.round((Date.now() - slowAt) / 1000);
   ok(/^Done/.test(await page.textContent('#stageText')) && doneIn < 20, 'the drive finishes by itself once it has the hard pull and the recheck, without sitting stopped 25 s (' + doneIn + ' s): ' + await page.textContent('#stageText'));
   ok((await page.textContent('#callWord')) !== 'Not yet', 'codes and misfires rechecked after the hard pull, and the call shows: ' + await page.textContent('#callWord'));
+  const dv = await page.textContent('#driveVerdict');
+  ok(/^Drive done: /.test(dv) && !/\bmin\b|\bmi\b|top \d+ mph/.test(dv), 'drive result in plain words, no length, time or top speed: ' + dv);
+  ok(await page.$eval('#driveCard', (e) => !(e.nextElementSibling && e.nextElementSibling.id === 'callCard')), 'when the drive ends the call is back on top');
+  ok(await page.evaluate(() => { const b = JSON.parse(localStorage.getItem('lccVS.history'))[0].boost; return b && b.read && b.peakPsi > 10; }), 'boost read on the pull (EcoBoost)');
   await page.waitForTimeout(2500);
   const st = await page.evaluate(() => window.__stages), said = await page.evaluate(() => window.__said);
   ok(!st.concat(said).some((t) => /phone|hands off|don.t touch|foot off/i.test(t)), 'nothing tells him to put the phone down or what to do with his hands or feet');
   const working = st.slice(st.findIndex((t) => /^Running idle test/.test(t)), st.findIndex((t) => /^Done/.test(t))).map((t) => t.split(' | ')[0]);
   ok(working.length && working.every((t) => /^(Running idle test|Ready for test drive|Test drive)$/.test(t)), 'while it works the bar only says "Running idle test" and "Test drive": ' + [...new Set(working)].join(', '));
   ok(said.includes('Test drive done.') && said.some((t) => /^(Bid|Caution|Walk away)\./.test(t)), 'one spoken "Test drive done." and then the call: ' + said.slice(-3).join(' / '));
+  // Record another, then End test drive by hand while still moving: it stays ended (no auto restart), Resume is one tap
+  await page.click('#driveBtn'); await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = Date.now(); });
+  await page.waitForFunction(() => !document.getElementById('stageEnd').classList.contains('hidden') && /End/.test(document.getElementById('stageEnd').textContent), null, { timeout: 15000 }).catch(() => {});
+  await page.waitForTimeout(3000);
+  await page.$eval('#stageEnd', (e) => e.click());
+  await page.waitForTimeout(6000);
+  ok(!(await page.isVisible('#driveLive')) && /Resume/.test(await page.textContent('#stageEnd')), 'End test drive while still moving: it stays ended, and Resume is offered for a stray tap');
+  await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = 0; });
   // Rolls back to the lane: the finished drive doesn't start again. Then the scanner is unplugged
   await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = Date.now(); });
   await page.waitForTimeout(6000);
@@ -425,6 +463,11 @@ async function handsFree(browser, base) {
   ok(await page.isVisible('#idleResult') && (await page.textContent('#callWord')) !== 'Not yet', 'same appraisal back on screen: idle result and the call (' + await page.textContent('#callWord') + ')');
   const rows = await page.$$eval('#hist li', (l) => l.map((x) => x.textContent.replace(/\s+/g, ' ').trim().slice(0, 90)));
   ok(rows.length === 1, 'one row in Recents, not a second scan' + (rows.length === 1 ? '' : ': ' + JSON.stringify(rows) + ' | log: ' + (await page.textContent('#connLog')).split('\n').slice(-25).join(' / ')));
+  // The page is reopened (a new version of the app): the same truck picks up where it was
+  await page.reload();
+  await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 }).catch(() => {});
+  await page.waitForFunction(() => /Picked up where you left off/.test(document.querySelector('#toast').textContent), null, { timeout: 30000 }).catch(() => {});
+  ok(await page.isVisible('#idleResult') && (await page.textContent('#callWord')) !== 'Not yet' && (await page.$$('#hist li')).length === 1, 'reopening the page picks the same scan back up (idle, drive and call kept)');
   await page.fill('#salePrice', '30000'); await page.waitForTimeout(300);
   ok(await page.isVisible('#callBid') && /\$/.test(await page.textContent('#callBidAmt')), 'max bid dollars show once a sale price is in: ' + await page.textContent('#callBidAmt'));
   ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
@@ -540,23 +583,39 @@ async function testCopy(browser, base) {
 // proof"). The case behind it: a camshaft code stored with the check engine light off. The Walk away rule saw it, but
 // the code list only showed codes lighting the light, so the screen said Walk away with no camshaft code in view.
 async function codesTop(browser, base) {
-  console.log('\ncodes at the top: P0016 stored, check engine light off');
-  const ctx = await browser.newContext({ viewport: { width: 412, height: 900 } });
+  console.log('\ncodes at the top: P0016 stored, check engine light off (a 360 px wide phone, module codes like the Dec 30 F-150)');
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 800 } });
   const page = await ctx.newPage();
   const errors = [];
   await page.route('https://api.monday.com/**', (r) => r.abort());
   await page.route(/api\.nhtsa\.gov|fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
   page.on('pageerror', (e) => errors.push(e.message));
+  await page.addInitScript(() => { window.__keepFold = true; });
   await page.addInitScript(() => {
-    const wait = setInterval(() => { if (!window.OBD) return; clearInterval(wait); Object.assign(window.OBD.DEMO_TRUCK, { '0101': '41 01 01 07 E5 65', '03': '43 01 00 16', '07': '47 00', '0A': '4A 00' }); }, 5);
+    const wait = setInterval(() => { if (!window.OBD) return; clearInterval(wait); Object.assign(window.OBD.DEMO_TRUCK, { '0101': '41 01 01 07 E5 65', '03': '43 01 00 16', '07': '47 00', '0A': '4A 01 02 99',
+      '720:19028F': '59 02 FF C4 62 82 08', '726:19028F': '59 02 FF 90 F1 14 08', '737:19028F': '59 02 FF 80 D5 13 08' }); }, 5);
   });
   await page.goto(base + '?mode=auction');
   await page.waitForSelector('#splash', { state: 'detached', timeout: 6000 });
   await page.click('#demoBtn');
   await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
   await page.waitForTimeout(300);
-  ok(await page.$eval('#callCard', (e) => e.firstElementChild.id === 'callCodes') && await page.isVisible('#callCodes'), 'codes are the first thing in the call card, above the call');
+  ok(await page.$eval('#callCard', (e) => e.firstElementChild.classList.contains('call') && document.getElementById('callWhy').nextElementSibling.id === 'callCodes') && await page.isVisible('#callCodes'),
+    'the call banner comes first, the codes right under it (Dec 30: "top should show green/yellow/red, then right underneath are the codes")');
+  const fit = await page.evaluate(() => { window.scrollTo(0, 0); const li = [...document.querySelectorAll('#codeRows li')].pop(), w = document.querySelector('#callCard .call');
+    return { last: Math.round(li.getBoundingClientRect().bottom), screen: window.innerHeight, tools: Math.round(w.querySelector('.calltools').getBoundingClientRect().top), word: Math.round(document.getElementById('callWord').getBoundingClientRect().bottom) }; });
+  ok(fit.last <= fit.screen && fit.tools < fit.word, 'on a 360 px phone the banner (camera and sound on its line) and all 5 codes fit without scrolling: ' + JSON.stringify(fit));
+  ok(/cam timing/.test(await page.textContent('#callReason')), 'the banner says why in a word: ' + await page.textContent('#callWord') + ': ' + await page.textContent('#callReason'));
+  // Nothing runs off the side of the phone (Dec 30: the one-line code rows made the whole page wider than the screen)
+  const wide = () => page.evaluate(() => { const w = document.documentElement.clientWidth, out = [];
+    if (document.documentElement.scrollWidth > w) out.push('page ' + document.documentElement.scrollWidth + ' > ' + w);
+    document.querySelectorAll('#callCard *').forEach((e) => { const r = e.getBoundingClientRect(); if (r.width && r.right > w + 1) out.push((e.id || e.className || e.tagName) + ' ends at ' + Math.round(r.right)); });
+    return out.slice(0, 5); });
+  let over = await wide();
+  ok(!over.length, 'nothing wider than a 360 px phone with 5 codes on screen' + (over.length ? ': ' + over.join(', ') : ''));
+  ok(/U0462-82/.test(await page.textContent('#codeRows')) && /P0299/.test(await page.textContent('#codeRows')), 'module codes and a remembered P0299 listed');
   const rows = await page.textContent('#codeRows'), head = await page.textContent('#callCodesHead');
+  ok(/P0016\s*Cam timing/.test(rows) && /P0299\s*Turbo/.test(rows) && /U0462-82\s*Gauges/.test(rows), 'each code has a one-word cause beside it');
   ok(/P0016/.test(rows) && /Stored, light off/.test(rows), 'P0016 shows as stored, light off: ' + rows.replace(/\s+/g, ' ').slice(0, 160));
   ok(/Sent by: Engine computer/.test(rows), 'and says the engine computer sent it');
   ok(/Camshaft/.test(rows) || /Red flag: Camshaft code P0016/.test(rows), 'the row says what it means and that it\u2019s the red flag');
@@ -569,29 +628,47 @@ async function codesTop(browser, base) {
   ok(/^Codes cleared 26 miles ago \(3 warm-ups\)\./.test(clr) && await page.$eval('#clearLine', (e) => e.classList.contains('recent')), 'when codes were cleared shows at the top, in red when recent: ' + clr);
   ok(!/Since codes cleared/.test(await page.textContent('#readings')), 'and isn\u2019t repeated in the readings below');
   ok(!(await page.isVisible('#proofBox')), 'proof starts folded');
+  ok(await page.evaluate(() => !document.getElementById('priceFold').open) && await page.isVisible('#nextTop') && !(await page.isVisible('#salePrice')),
+    'price, fees, checks questions and Bought/Passed start in a closed section; Next vehicle stays in view');
   await page.click('#proofBtn');
   const proof = await page.textContent('#proofBox');
   ok(await page.isVisible('#proofBox') && /Stored codes \(03\)/.test(proof) && /43 01 00 16/.test(proof) && /\d:\d\d:\d\d/.test(proof),
     'one tap shows the truck\u2019s raw reply and the time it came in: ' + proof.replace(/\s+/g, ' ').slice(0, 140));
+  over = await wide();
+  ok(!over.length, 'still fits with the raw replies open' + (over.length ? ': ' + over.join(', ') : ''));
   ok(/sender\u2019s address/.test(proof) && /7E8/.test(proof), 'and the read with the sender\u2019s address (7E8, the engine computer)');
   const saved = await page.evaluate(() => { const r = JSON.parse(localStorage.getItem('lccVS.history'))[0]; return r.scan.raw && r.scan.raw.find((x) => x.cmd === '03'); });
   ok(saved && /43 01 00 16/.test(saved.reply), 'the raw reply is saved with this vehicle\u2019s scan');
   ok(/Distance since codes cleared, km \(01 31\)/.test(proof) && /41 31 00 2A/.test(proof), 'proof has the raw "since cleared" replies too');
+  // Send to Claude from a saved scan: the full saved data as text, without prices
+  await page.evaluate(() => { localStorage.setItem('x', '1'); navigator.share = async (d) => { window.__shared = d.text; }; });
+  await page.click('#hist li .histopen'); await page.waitForTimeout(300);
+  await page.click('#sumClaude'); await page.waitForTimeout(300);
+  const sent = await page.evaluate(() => window.__shared || '');
+  ok(/^Vehicle Scan data for Claude/.test(sent) && /"raw"/.test(sent) && /43 01 00 16/.test(sent) && !/salePrice|"call"|payoff/.test(sent), 'Send to Claude shares the full saved scan (codes, raw replies) and no prices: ' + sent.length + ' characters');
+  await page.evaluate(() => document.getElementById('sumDlg').close());
   // Read again with nothing stored: "No codes read", plainly
-  await page.evaluate(() => Object.assign(window.OBD.DEMO_TRUCK, { '03': '43 00', '07': '47 00', '760:19028F': '59 02 FF', '0130': 'NO DATA', '0131': 'NO DATA' }));
+  await page.evaluate(() => Object.assign(window.OBD.DEMO_TRUCK, { '03': '43 00', '07': '47 00', '0A': '4A 00', '760:19028F': '59 02 FF', '720:19028F': '59 02 FF', '726:19028F': '59 02 FF', '737:19028F': '59 02 FF', '0130': 'NO DATA', '0131': 'NO DATA' }));
   await page.click('#rescanBtn');
   await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
   await page.waitForTimeout(300);
   ok(/No codes read/.test(await page.textContent('#callCodesNone')) && !(await page.isVisible('#codeRows')), 'no codes: says "No codes read": ' + await page.textContent('#callCodesNone'));
   ok(!/Camshaft/.test(await page.textContent('#flags')), 'and no camshaft flag without a camshaft code');
   ok(/this vehicle doesn\u2019t report it/.test(await page.textContent('#clearLine')), 'a truck that doesn\u2019t report when codes were cleared says so: ' + await page.textContent('#clearLine'));
+  // A turbo code the truck still remembers, before any hard pull: Caution: turbo (not a gray Not yet)
+  await page.evaluate(() => Object.assign(window.OBD.DEMO_TRUCK, { '0A': '4A 01 02 99', '0130': '41 30 06', '0131': '41 31 00 BF' }));
+  await page.click('#rescanBtn');
+  await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
+  await page.waitForTimeout(300);
+  ok((await page.textContent('#callWord')) === 'Caution' && /turbo/.test(await page.textContent('#callReason')) && /P0299/.test(await page.textContent('#callWhy')) && /hard pull/.test(await page.textContent('#callWhy')),
+    'remembered P0299 before the hard pull: Caution: turbo, and what\u2019s missing under it: ' + await page.textContent('#callWhy'));
   // Cleared, but the permanent list still has it
   await page.evaluate(() => Object.assign(window.OBD.DEMO_TRUCK, { '0A': '4A 01 00 16', '0130': '41 30 02', '0131': '41 31 00 05' }));
   await page.click('#rescanBtn');
   await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
   await page.waitForTimeout(300);
   const kept = await page.textContent('#codeRows'), cl2 = await page.textContent('#clearLine');
-  ok(/P0016/.test(kept) && /Cleared, but the vehicle still remembers it/.test(kept) && /still remembers: P0016/.test(cl2), 'a cleared code the truck still remembers (permanent) shows as such: ' + cl2);
+  ok(/P0016/.test(kept) && /Cleared, still remembered/.test(kept) && /still remembers: P0016/.test(cl2), 'a cleared code the truck still remembers (permanent) shows as such: ' + cl2);
   ok(/Codes cleared recently/.test(await page.textContent('#flags')), 'a recent clear counts in the call the way it already did (Codes cleared recently)');
   ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await ctx.close();

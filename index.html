@@ -114,6 +114,7 @@ ul.findings li.big b { font-family: var(--font-head); font-weight: 400; font-siz
 /* Folded detail (any mode can fold; compact modes start them closed) */
 details.fold > summary { cursor: pointer; list-style: none; font-weight: 700; min-height: 40px; display: flex; align-items: center; gap: 8px; color: var(--fg); }
 details.fold > summary::-webkit-details-marker { display: none; }
+details.nofold > summary { display: none; } details.pricefold { margin-top: 10px; }
 details.fold > summary::before { content: ''; width: 0; height: 0; border-left: 7px solid var(--lcc-orange); border-top: 5px solid transparent; border-bottom: 5px solid transparent; transition: transform .15s; }
 details.fold[open] > summary::before { transform: rotate(90deg); }
 details.fold > summary .n { color: var(--muted); font-weight: 400; }
@@ -182,27 +183,38 @@ body.compact #checksList li.showd .cd { display: block; }
 .callcard.good { border-color: var(--good); } .callcard.watch { border-color: var(--lcc-orange); } .callcard.problem { border-color: var(--problem); }
 .call { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .call .word { font-family: var(--font-head); font-size: 44px; line-height: 1; text-transform: uppercase; }
-.call .word.wait { color: var(--muted); } .callcard.wait { border-color: var(--line); }
+.call .word.wait { color: var(--muted); font-size: 28px; } .call .reason { font-family: var(--font-head); font-size: 26px; text-transform: uppercase; } 
+.callhead .word.good + .reason { color: var(--good); } .callhead .word.watch + .reason { color: var(--lcc-orange); } .callhead .word.problem + .reason { color: var(--problem); }
+ul.coderows li .cause { font-weight: 700; font-size: 13px; color: var(--fg); white-space: nowrap; }
+#callCard.testing #codeRows, #callCard.testing #clearLine, #callCard.testing .codefoot, #callCard.testing #proofBox, #callCard.testing #callCodesNone { display: none; }
+#callCard.testing.codesopen #codeRows, #callCard.testing.codesopen #clearLine { display: revert; }
+#callCard.testing #callCodesHead { cursor: pointer; text-decoration: underline; text-decoration-color: var(--lcc-orange); } .callcard.wait { border-color: var(--line); }
 .call .word.good { color: var(--good); } .call .word.watch { color: var(--lcc-orange); } .call .word.problem { color: var(--problem); }
-.call .who { color: var(--muted); font-size: 14px; }
+.call .who { color: var(--muted); font-size: 14px; order: 3; flex-basis: 100%; }
+.call .callhead { order: 0; flex: 1 1 0; min-width: 0; } .call .calltools { order: 2; flex: none; } .call .callhead .word + .reason:not(:empty)::before { content: ': '; }
+@media (max-width: 440px) { .call .word { font-size: 34px; } .call .reason { font-size: 22px; } .call .word.wait { font-size: 26px; } }
+#proofBtn { font-size: 13px; padding: 2px 0; min-height: 0; border: 0; background: none; color: var(--muted); text-decoration: underline; cursor: pointer; }
 ul.flags { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
 ul.flags li { padding: 10px 12px; border-radius: 10px; font-size: 18px; font-weight: 700; border-left: 6px solid var(--muted); background: var(--surface); }
 ul.flags li.hard { border-left-color: var(--problem); } ul.flags li.soft { border-left-color: var(--lcc-orange); }
 ul.flags li span { display: block; font-size: 14px; font-weight: 400; color: var(--muted); }
-#callCodes { margin: 0 0 6px; padding: 0 0 6px; border-bottom: 1px solid var(--line); }
-ul.coderows { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
-ul.coderows li { padding: 6px 10px; border-radius: 10px; background: var(--surface); border-left: 6px solid var(--muted); font-size: 14px; cursor: pointer; }
+#callCodes { margin: 6px 0 0; padding: 4px 0 0; border-top: 1px solid var(--line); }
+ul.coderows { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
+ul.coderows li { min-width: 0; padding: 3px 10px; border-radius: 10px; background: var(--surface); border-left: 6px solid var(--muted); font-size: 14px; cursor: pointer; overflow-wrap: anywhere; }
 ul.coderows li.hard { border-left-color: var(--problem); } ul.coderows li.soft, ul.coderows li.listed { border-left-color: var(--lcc-orange); }
 ul.coderows li.quiet { opacity: .85; }
-ul.coderows li .top { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+ul.coderows li .cline { display: flex; flex-wrap: nowrap; gap: 0 8px; align-items: baseline; min-width: 0; }
 ul.coderows li .code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 16px; font-weight: 700; white-space: nowrap; }
-ul.coderows li .st { font-weight: 700; white-space: nowrap; font-size: 13px; }
-ul.coderows li .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-ul.coderows li .cost { font-style: normal; font-weight: 700; color: var(--muted); white-space: nowrap; }
+ul.coderows li .st { font-weight: 700; font-size: 13px; min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ul.coderows li .cost { font-style: normal; font-weight: 700; color: var(--muted); white-space: nowrap; margin-left: auto; }
+ul.coderows li .what { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
+ul.coderows li.open .what { white-space: normal; flex-basis: 100%; }
 ul.coderows li .who { display: none; color: var(--muted); font-size: 13px; margin-top: 2px; }
-ul.coderows li.open .what { white-space: normal; } ul.coderows li.open .top { flex-wrap: wrap; } ul.coderows li.open .who { display: block; }
+ul.coderows li.open .who { display: block; } ul.coderows li.open .cline { flex-wrap: wrap; }
+#callCodes, #callCodes * { max-width: 100%; } #callCodes { min-width: 0; overflow-wrap: anywhere; }
 .clearline { margin: 3px 0 0; font-size: 13px; } .clearline.recent { color: var(--problem); font-weight: 700; }
-.codefoot { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; justify-content: space-between; margin-top: 4px; }
+.stagebtn { display: block; width: 100%; margin-top: 8px; min-height: 56px; border-radius: 12px; border: 0; background: var(--lcc-orange); color: var(--lcc-black); font: 700 20px var(--font-body); cursor: pointer; }
+.codefoot { display: flex; flex-wrap: wrap; min-width: 0; gap: 4px 10px; align-items: baseline; justify-content: space-between; margin-top: 4px; }
 .proof { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--surface); font-size: 12px; }
 .proof pre { margin: 2px 0 8px; white-space: pre-wrap; word-break: break-all; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
 .bidline { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 2px solid var(--fg); }
@@ -390,14 +402,7 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
   </section>
 
   <section id="callCard" class="card callcard hidden" aria-live="polite">
-    <div id="callCodes" class="hidden"><span id="callCodesHead" class="muted small">Codes on this truck, read just now</span> <span id="callCodesNone" class="small"></span>
-      <p id="clearLine" class="clearline"></p>
-      <ul id="codeRows" class="coderows hidden"></ul>
-      <div class="codefoot"><span id="codeWhoNote" class="muted small hidden"></span>
-      <button id="proofBtn" type="button" class="why hidden" aria-expanded="false">Show what the truck sent</button></div>
-      <div id="proofBox" class="proof hidden"></div>
-    </div>
-    <div class="call"><span id="callWord" class="word"></span><span id="callWho" class="who"></span>
+    <div class="call"><span class="callhead"><span id="callWord" class="word"></span><span id="callReason" class="reason"></span></span><span id="callWho" class="who"></span>
       <span class="calltools" data-modes="auction">
         <button id="photoBtn" class="iconbtn" type="button" aria-label="Photo of the run sheet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
         <button id="sayBtn" class="iconbtn" type="button" aria-pressed="false" aria-label="Read the call out loud"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg></button>
@@ -406,10 +411,19 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
     </div>
     <img id="callPhoto" class="callphoto hidden" alt="Run sheet photo">
     <p id="callWhy" style="margin:6px 0 0"></p>
+    <div id="callCodes" class="hidden"><span id="callCodesHead" class="muted small">Codes on this truck, read just now</span> <span id="callCodesNone" class="small"></span>
+      <p id="clearLine" class="clearline"></p>
+      <ul id="codeRows" class="coderows hidden"></ul>
+      <div class="codefoot"><span id="codeWhoNote" class="muted small hidden"></span>
+      <button id="proofBtn" type="button" class="why hidden" aria-expanded="false">Show what the truck sent</button></div>
+      <div id="proofBox" class="proof hidden"></div>
+    </div>
     <ul id="flags" class="flags"></ul>
     <p id="callList" class="feesnote hidden"></p>
     <div id="callBid" class="bidline hidden"><span id="callBidLabel">Max bid</span><span id="callBidAmt" class="kpi"></span></div>
     <p id="callMath" class="muted small hidden" style="margin:4px 0 0"></p>
+    <!-- Auction (Jonathan, Dec 30): price, fees, checks questions and Bought/Passed sit in one closed section at the bottom -->
+    <details id="priceFold" class="fold pricefold"><summary>Price and notes</summary>
     <div id="callPrice"></div>
     <p id="callFees" class="feesnote hidden"><span>Buyer fee and transport are $0 in Settings, so the max bid comes out high by whatever they cost.</span> <button id="feesBtn" type="button" class="why">Set them</button></p>
     <div id="checksBox" class="hidden" style="margin-top:12px">
@@ -422,10 +436,9 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
       <button id="handoffBtn" type="button" class="btn block hidden" style="margin-top:8px">Send this scan to Check-In</button>
     </div>
     <p id="callEquity" class="muted small hidden" style="margin:6px 0 0"></p>
-    <div class="row" style="margin-top:12px">
-      <button id="scoutCallBtn" class="btn primary" style="flex:1">Sale price from SCOUT</button>
-      <button id="nextTop" class="btn" style="flex:1">Next vehicle</button>
-    </div>
+      <button id="scoutCallBtn" class="btn primary block" style="margin-top:12px">Sale price from SCOUT</button>
+    </details>
+    <button id="nextTop" class="btn block" style="margin-top:12px">Next vehicle</button>
     <p id="scoutHint" class="muted small hidden" style="margin:8px 0 0">VIN copied. In SCOUT, paste it into Check a truck, then come back here and type SCOUT's <b>expected sale price</b>. This app takes off this vehicle's recon and your profit.</p>
   </section>
 
@@ -590,6 +603,7 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
     <div id="sumMsg" class="notice hidden" role="status"></div>
     <div class="row">
       <button id="sumShare" type="button" class="btn primary" style="flex:1">Share</button>
+      <button id="sumClaude" type="button" class="btn" style="flex:1">Send to Claude</button>
       <button id="sumSend" type="button" class="btn" style="flex:1">Send to monday.com</button>
       <a id="sumMonday" class="btn hidden" target="_blank" rel="noopener" style="flex:1; text-decoration:none; display:inline-flex; align-items:center; justify-content:center">Open in monday.com</a>
     </div>
@@ -640,7 +654,7 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
   </form>
 </dialog>
 
-<div id="stageBar" class="stage hidden" role="status" aria-live="assertive"><b id="stageText"></b><span id="stageSub"></span></div>
+<div id="stageBar" class="stage hidden" role="status" aria-live="assertive"><b id="stageText"></b><span id="stageSub"></span><button id="stageEnd" type="button" class="stagebtn hidden">End test drive</button></div>
 <script src="obd.js"></script>
 <script src="modes/codes.js"></script>
 <script src="modes/checkin.js"></script>

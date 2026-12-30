@@ -208,6 +208,8 @@
     renderHist();
   }
   function applyMode() {
+    // Price and notes: a closed section at the bottom in Auction only; other modes show it open with no heading
+    { const pf = $('priceFold'); if (pf) { const fold = !!M.quietDrive; pf.classList.toggle('nofold', !fold); if (!fold) pf.open = true; } }
     document.body.dataset.mode = picked() ? M.id : '';
     document.querySelectorAll('[data-modes]').forEach((el) => show(el, el.dataset.modes.split(/\s+/).includes(M.id)));
     document.querySelectorAll('[data-money]').forEach((el) => show(el, el.dataset.money === M.money));
@@ -326,7 +328,10 @@
     if (n === 'SecurityError') return 'Chrome isn\u2019t allowed to use Bluetooth. Android Settings \u2192 Apps \u2192 Chrome \u2192 Permissions \u2192 Nearby devices \u2192 Allow.';
     return m || 'Couldn\u2019t connect.';
   }
-  let connecting = false, resumeRec = null, autoBlind = false, reconnectUntil = 0, reconnectTimer = null;
+  // Reopening the page (or a new version of it) mid-appraisal: the first read of the same truck carries on with it
+  const startResume = (() => { try { const h = JSON.parse(localStorage.getItem(P + 'history') || '[]'); const r = h.find((x) => x.mode && !x.demo && x.vin);
+    return r && MODES[r.mode] && MODES[r.mode].autoSteps && Date.now() - new Date(r.at).getTime() < 6 * 3600000 ? r : null; } catch (e) { return null; } })();
+  let connecting = false, resumeRec = startResume, autoBlind = false, reconnectUntil = 0, reconnectTimer = null;
   async function connect(kind, opts) {
     const auto = !!(opts && opts.auto);
     if (connecting) { if (!auto) toast('Already looking for the scanner\u2026'); return; }
@@ -553,6 +558,37 @@
      Every code read, as the truck sent it: what it means, stored / pending / permanent, which computer sent it, and
      whether it's behind a flag. Background codes (stored, light off) show too, marked as not changing the call,
      so nothing the app says about a code is ever without the code on screen. */
+  // One or two words for why a code matters, beside the number (Jonathan, Dec 30: "turbo"/"evap"/"cam phasers")
+  function causeOf(code, module) {
+    if (module) return /Airbag/.test(module) ? 'Airbag' : /ABS/.test(module) ? 'ABS' : /Transmission/.test(module) ? 'Transmission' : /steering/i.test(module) ? 'Steering' : /4x4/.test(module) ? '4x4' : /cluster/i.test(module) ? 'Gauges' : /Gateway/.test(module) ? 'Network' : /Body/.test(module) ? 'Body' : module.replace(/ computer$/, '');
+    const n = /^P[0-3][0-9A-F]{3}$/.test(code) ? parseInt(code.slice(1), 16) : -1, h = (a, b) => n >= parseInt(a, 16) && n <= parseInt(b || a, 16);
+    if (/^U/.test(code)) return 'Network';
+    if (/^B/.test(code)) return 'Body';
+    if (/^C/.test(code)) return 'Chassis';
+    if (h('0010', '0025') || h('0340', '0349') || h('0365', '0369') || h('0390', '0394') || h('0011') ) return 'Cam timing';
+    if (h('0299') || h('0234') || h('0046') || h('2263') || h('0045', '0049') || h('0033', '0034')) return 'Turbo';
+    if (h('0440', '0457') || h('0496')) return 'Evap';
+    if (h('0300', '0312') || h('0316')) return 'Misfire';
+    if (h('0420') || h('0430')) return 'Catalyst';
+    if (h('0171') || h('0174')) return 'Running lean';
+    if (h('0172') || h('0175')) return 'Running rich';
+    if (h('0128') || h('0125')) return 'Thermostat';
+    if (h('0130', '0167') || h('0030', '0064') || h('2195', '2198')) return 'O2 sensor';
+    if (h('0100', '0104') || h('0068')) return 'Airflow';
+    if (h('0400', '0409')) return 'EGR';
+    if (h('0700', '0899')) return 'Transmission';
+    if (h('0500', '0503')) return 'Speed sensor';
+    if (h('0560', '0563') || h('0620', '0625')) return 'Charging';
+    if (h('0115', '0119')) return 'Coolant sensor';
+    if (h('0230', '0233') || h('0087', '0093') || h('0190', '0193')) return 'Fuel';
+    if (h('0480', '0485')) return 'Cooling fan';
+    if (h('0325', '0334')) return 'Knock sensor';
+    if (h('0335', '0339')) return 'Crank sensor';
+    if (h('0350', '0362')) return 'Ignition coil';
+    if (h('0505', '0507')) return 'Idle';
+    if (h('0600', '0609')) return 'Computer';
+    return '';
+  }
   const ST_WORD = { stored: 'Stored', pending: 'Pending', permanent: 'Permanent', 'active now': 'Active now' };
   function codeRows(rec) {
     const s = (rec && rec.scan) || {}, who = s.codeWho && s.codeWho.codes, rows = [];
@@ -591,13 +627,16 @@
     const listed = new Set(codesOf(rec)), bag = !!M.airbagIsNote;
     const flagOf = (r) => flags.filter((f) => (f.title + ' ' + f.detail).includes(r.base || r.code)).sort((x, y) => (x.sev === 'hard' ? 0 : 1) - (y.sev === 'hard' ? 0 : 1))[0];
     const first = (s.raw || []).find((x) => x.cmd === '03');
-    $('callCodesHead').textContent = (rows.length ? rows.length + ' code' + (rows.length > 1 ? 's' : '') : 'Codes') + ' read ' +
-      (tOf((first && first.at) || s.at) || 'just now') + (st ? ', check engine light ' + (st.mil ? 'on' : 'off') : '');
+    const testing = $('callCard').classList.contains('testing'), cl0 = clearedInfo(rec);
+    $('callCodesHead').textContent = testing
+      ? (rows.length ? rows.length + ' code' + (rows.length > 1 ? 's' : '') + (cl0.kept.length ? ', ' + cl0.kept[0] + ' cleared' + (s.distSinceClearMi != null ? ' ' + Math.round(s.distSinceClearMi) + ' miles ago' : '') : ', ' + rows[0].code) : 'No codes read') + (rows.length ? ' (tap)' : '')
+      : (rows.length ? rows.length + ' code' + (rows.length > 1 ? 's' : '') : 'Codes') + ' read ' + (tOf((first && first.at) || s.at) || 'just now') + (st ? ', check engine light ' + (st.mil ? 'on' : 'off') : '');
+    $('callCodesHead').onclick = testing ? () => $('callCard').classList.toggle('codesopen') : null;
     // What came back: none, a failed read, or a read that's missing a part
     const what = { '03': 'stored', '07': 'pending', '0A': 'permanent' };
     const errs = (s.errors || []).map((e) => e.match(/^(03|07|0A):/)).filter(Boolean).map((m) => what[m[1]]);
     const d = sinceLast(rec), notes = [];
-    if (d) notes.push(sinceWords(d) + '.');
+    if (d && (d.added.length || d.gone.length)) notes.push(sinceWords(d) + '.');
     if (errs.length === 3 && !rows.length) notes.push('Code read failed for stored, pending and permanent codes. No codes here means it couldn\u2019t read them, not that there are none. Read the vehicle again.');
     else if (errs.length) notes.push('Couldn\u2019t read the ' + errs.join(' and ') + ' codes, so this list may be missing some.');
     else if (!rows.length) notes.push('No codes read. Stored, pending and permanent all came back empty.');
@@ -616,17 +655,19 @@
     }).sort((x, y) => rank[x.level] - rank[y.level]).forEach((r) => {
       // One line each (code, status, meaning, rough cost) to keep the page short; tap for who sent it and the flag
       const li = document.createElement('li'); li.className = r.level;
-      const top = document.createElement('div'); top.className = 'top';
+      const top = document.createElement('div'); top.className = 'cline';
       const c = document.createElement('span'); c.className = 'code'; c.textContent = r.code;
+      const cw = causeOf(r.code, r.module); r.cause = cw;
+      const cz = document.createElement('span'); cz.className = 'cause'; cz.textContent = cw;
       const w = document.createElement('span'); w.className = 'st';
       const keptOnly = r.engine && r.st.length === 1 && r.st[0] === 'permanent';
-      w.textContent = keptOnly ? 'Cleared, but the vehicle still remembers it' : (r.afterDrive ? 'New after drive: ' : '') + r.st.map((x) => ST_WORD[x] || x).join(' + ') + (r.engine && st && !st.mil && r.st.includes('stored') ? ', light off' : '');
+      w.textContent = keptOnly ? 'Cleared, still remembered' : (r.afterDrive ? 'New after drive: ' : '') + r.st.map((x) => ST_WORD[x] || x).join(' + ') + (r.engine && st && !st.mil && r.st.includes('stored') ? ', light off' : '');
       const what1 = document.createElement('span'); what1.className = 'what';
       what1.textContent = r.engine ? OBD.describeCode(r.code) : (r.module + (/computer$/i.test(r.module) ? '' : ' module') + ': ' + OBD.describeCode(r.base || r.code));
-      top.append(c, w, what1);
+      top.append(c); if (cw) top.append(cz); top.append(w, what1);
       const fx = r.engine ? OBD.fixFor(r.code) : OBD.moduleFix(r.module);
       if (r.level !== 'quiet' && fx && fx.range && fx.range[1] > 0) { const m = document.createElement('em'); m.className = 'cost'; m.textContent = money(fx.range[0]) + '\u2013' + money(fx.range[1]); top.appendChild(m); }
-      li.appendChild(top);
+      li.append(top);   // number and status on one line, the meaning wrapped under it (Dec 30: the one-line row ran off the phone)
       const who = document.createElement('span'); who.className = 'who';
       const from = r.computer ? 'Sent by: ' + (/computer$/i.test(r.computer) ? r.computer.toLowerCase().replace(/^\w/, (x) => x.toUpperCase()) : r.computer + ' module') + '. ' : '';
       who.textContent = from + (r.flag ? (r.flag.sev === 'hard' ? 'Red flag: ' : 'Flag: ') + r.flag.title : r.airbag ? 'Airbag code noted; it doesn\u2019t change the call.' : r.level === 'quiet' ? 'Not lighting the check engine light, so it doesn\u2019t change the call.' : '');
@@ -639,7 +680,7 @@
     const sentLine = engs.length && senders.length === 1 && senders[0] ? 'Sent by the ' + senders[0].toLowerCase() + '.' : '';
     show(ul, rows.length > 0);
     const unknown = rows.some((r) => r.engine && !r.computer);
-    $('codeWhoNote').textContent = unknown ? 'Which computer sent ' + (engs.length > 1 ? 'the engine codes' : 'this code') + ' wasn\u2019t recorded.' : sentLine;
+    $('codeWhoNote').textContent = '';   // who sent each code is in the row (tap it); one line less at the top
     show($('codeWhoNote'), !!$('codeWhoNote').textContent);
     // Proof: the truck's raw replies and when they came in, kept with this scan
     const box = $('proofBox'), raws = [];
@@ -769,7 +810,7 @@
   let watching = false;
   async function watchSteps() {
     if (watching || !M.autoSteps) return; watching = true;
-    let still = 0, blind = 0; const rec = current;
+    let still = 0, blind = 0, lowT = 0; const rec = current;
     try {
       while (elm && current === rec && picked() && M.autoSteps && !rec.demo) {
         await new Promise((r) => setTimeout(r, 1000));
@@ -778,9 +819,14 @@
         if (busy || current !== rec) continue;
         if (v.rpm == null && v.mph == null) { if (++blind >= 6 && !autoBlind) { autoBlind = true; connLog('Truck isn\u2019t sharing RPM or speed: showing the start buttons'); stageNow(); } continue; }
         blind = 0;
+        if (v.mph != null && v.mph < (M.hardFromMph || 8)) lowT = Date.now();
         if (!rec.idleAssessment && !rec.driveAssessment && !(v.mph >= 5)) stage(v.rpm > 400 ? 'Running idle test' : 'Start the truck', v.rpm > 400 ? 'wait' : 'act', v.rpm > 400 ? '' : 'The idle check starts by itself once it\u2019s running in park.');
-        if (v.mph != null && v.mph >= 5 && !(rec.driveAssessment && rec.hardRuns > 0)) { startDrive({ auto: true }); still = 0; continue; }
-        if (v.rpm > 400 && (v.mph == null || v.mph < 1) && !rec.idleAssessment && !rec.driveAssessment) { if (++still >= 3) { still = 0; runIdle(idleSecs()); } }
+        // After End test drive by hand, no drive starts by itself on this truck (Jonathan, Dec 30: "when I press that
+        // button, I should be overriding that restart"); Record another test drive (or Resume) is the way back in
+        if (v.mph != null && v.mph >= 5 && !rec.handEnded && !(rec.driveAssessment && rec.hardRuns > 0)) { startDrive({ auto: true, lowAt: lowT }); still = 0; continue; }
+        // Idle test not done yet: it runs at any stop with the engine idling (0 mph, under 1,200 RPM; Jonathan, Dec 30),
+        // before the drive, or after it at the end of the lane or back in the spot
+        if (v.rpm > 400 && v.rpm < 1200 && (v.mph == null || v.mph < 1) && !rec.idleAssessment) { if (++still >= 3) { still = 0; runIdle(idleSecs(), { atStop: !!rec.driveAssessment }); } }
         else still = 0;
       }
     } finally { watching = false; }
@@ -961,8 +1007,15 @@
     if (tap) sub = (sub ? sub + ' \u00b7 ' : '') + 'Tap here for the next truck';
     if ($('stageText').textContent !== text && !/^Done/.test(text) && !/s left/.test(sub || '')) say(text);   // read-out: each new step once (the call itself is read separately)
     $('stageText').textContent = text; $('stageSub').textContent = sub || ''; show($('stageSub'), !!sub);
-    show(el); document.body.classList.add('has-stage');
+    // While a test runs in Auction the live card is at the top and says the same, so the bar stays out of the way,
+    // except during the drive: then it's the End test drive button, always on screen (Jonathan, Dec 30: "I have to
+    // scroll past this to get to the end test drive button"). After ending by hand it offers Resume for 20 seconds.
+    const endBtn = M.autoSteps && driving, resumeBtn = M.autoSteps && !busy && resumeUntil > Date.now();
+    const sb = $('stageEnd'); if (sb) { show(sb, !!(endBtn || resumeBtn)); sb.textContent = endBtn ? 'End ' + M.driveName.toLowerCase() : 'Resume ' + M.driveName.toLowerCase(); }
+    const quiet = !!(M.autoSteps && busy && !endBtn && !/^Done|dropped/i.test(text));
+    show(el, !quiet); document.body.classList.toggle('has-stage', !quiet);
   }
+  let driving = false, resumeUntil = 0, endedByHand = false;
   // What the bar says when nothing is running, from what's been done so far
   function stageNow() {
     if (M.autoSteps && current && picked() && !busy) setTimeout(watchSteps, 0);
@@ -979,8 +1032,9 @@
     if (busy) return;
     const running = current.scan && current.scan.engineRunning;
     if (current.driveAssessment) { const c = isBid() ? theCall(current) : null;
-      if (c && c.held) stage('Done: not tested under load', 'wait', 'No hard pull from a stop to ' + M.hardToMph + '+ mph was recorded, so no call yet. Rolling again picks it up.');
-      else stage(c ? 'Done: ' + c.word : 'Done', c && c.level === 'good' ? 'ready' : 'wait', c ? c.why : ''); }
+      const noIdle = M.autoSteps && !current.idleAssessment ? 'Idle not checked: stop and let it idle. ' : '';
+      if (c && c.held) stage('Done: no hard pull yet', 'wait', noIdle.trim());
+      else stage(c ? 'Done: ' + c.word : 'Done', c && c.level === 'good' ? 'ready' : 'wait', M.codesOnTop ? noIdle.trim() : noIdle + (c ? c.why : '')); }
     else if (current.idleAssessment) stage('Ready for ' + M.driveName.toLowerCase(), 'ready', M.autoSteps ? 'Just drive: it starts recording when you roll.' : 'Tap Start ' + M.driveName.toLowerCase() + ' before you roll.');
     else if (current.crankAssessment || running) stage(M.autoSteps ? 'In park: idle check starts by itself' : 'Engine running: run the idle check', 'act', 'Foot off the gas, A/C off.');
     else stage(M.autoSteps ? 'Start the truck' : 'Key on, engine off', 'act', M.autoSteps ? 'The idle check starts by itself once it\u2019s running in park.' : 'Tap Start cranking test, then start the truck.');
@@ -997,7 +1051,8 @@
     $(inCall ? 'checksBoxTitle' : 'checksTitle').textContent = M.checksName || 'Checks';
     const ev = M.checks.evaluate(current), ul = $('checksList'); ul.textContent = '';
     // Compact: what needs a look (or a question) first; the fine ones fold into "More checks"; details on tap
-    const tight = !!M.compact, lead = tight ? ev.items.filter((it) => it.ask || /problem|watch/.test(it.level) || it.big) : ev.items;
+    // Auction: only what needs a look or an answer leads; fine and info-only lines fold away (Jonathan, Dec 30: "What's the point of this displaying?")
+    const tight = !!M.compact, lead = tight ? ev.items.filter((it) => M.quietDrive ? (it.level === 'problem' || (it.level === 'watch' && !it.ask)) : (it.ask || /problem|watch/.test(it.level) || it.big)) : ev.items;
     const rest = tight ? ev.items.filter((it) => !lead.includes(it)) : [];
     let restUl = null;
     if (rest.length) {
@@ -1066,11 +1121,12 @@
       : 'Start the engine and let it warm up, then run this. It watches the idle for ' + secs + ' seconds and reads the engine\u2019s own misfire counters.';
     $('idleBtn').textContent = 'Run ' + secs + '-second idle check' + (demo && !running ? ' (demo starts the engine)' : '');
   }
-  async function runIdle(seconds) {
+  async function runIdle(seconds, opts) {
     seconds = typeof seconds === 'number' ? seconds : 30;
+    const atStop = !!(opts && opts.atStop);   // run at a stop in the middle of the drive: it may be in gear, not park
     if (!elm || busy || !current) return;
     busy = true; setPill(); $('idleBtn').disabled = true;
-    show($('idleLive')); show($('idleResult'), false);
+    show($('idleLive')); show($('idleResult'), false); liveTop($('idleCard'));
     let wake = null; try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
     if (current.demo) OBD.DEMO_TRUCK.demoRunning = true;
     const pts = [];
@@ -1083,23 +1139,48 @@
           stage('Running idle test', 'wait', Math.max(0, Math.ceil(seconds * (1 - frac))) + ' s left'); }
       });
       if (r.lost) throw new Error('SCANNER_LOST');
+      // At a stop mid-drive and it rolled before the idle test finished: drop this try, the next stop runs it again
+      if (atStop && r.moved && (r.rpm || []).length < 8) { show($('idleLive'), false); connLog('Rolled before the idle test finished; it runs again at the next stop'); return; }
       if (M.checks && M.checks.afterIdle) M.checks.afterIdle(current, r);
       $('idleBar').style.width = '100%';
       const a = r.moved && (r.rpm || []).length < 8
         ? { overall: 'watch', findings: [{ level: 'watch', title: 'Idle check cut short: it rolled first', detail: 'The test drive took over. Misfire counts are still read after each hard pull.' }], stats: null }
         : OBD.assessIdle(r, { codes: [...(current.scan.stored || []), ...(current.scan.pending || [])] });
+      // In gear at a light the idle can sit lower and shake more than in park, so a reading taken there is never a
+      // red flag by itself: problems become "look at it" with a note
+      if (atStop) { a.atStop = true; a.findings = a.findings.map((f) => f.level === 'problem' ? Object.assign({}, f, { level: 'watch', detail: (f.detail ? f.detail + ' ' : '') + 'Taken at a stop during the drive, maybe in gear; recheck in park.' }) : f);
+        if (a.overall === 'problem') a.overall = 'watch'; }
       current.idle = r; current.idleAssessment = a;
-      renderVerdict($('idleVerdict'), a.overall, a.stats ? 'Average idle ' + a.stats.mean + ' RPM over ' + a.stats.samples + ' readings' : '');
-      renderFindings($('idleFindings'), a.findings); foldCount('idleMore', 'What the idle found', a.findings.length + (a.findings.length === 1 ? ' item' : ' items'));
-      show($('idleResult'));
+      showIdle(a);
       if (M.compact) { show($('idleLive'), false); $('crankMore').open = false; }   // compact: just the result once it's done
       after();
     } catch (e) {
       err($('scanErr'), !transport ? 'The scanner dropped during the idle check. Reconnect and run it again.' : 'Idle check stopped: ' + ((e && e.message) || 'unknown error'));
     } finally {
       if (wake) try { wake.release(); } catch (e) {}
-      busy = false; setPill(); $('idleBtn').disabled = false; stageNow();
+      busy = false; setPill(); $('idleBtn').disabled = false; liveTop(null); stageNow();
     }
+  }
+  /* Whatever is running takes the top of the screen by itself (Auction, Jonathan Dec 30: "I'm scrolling down to look
+     for active scan info"): the idle or drive card moves above the call, the codes shrink to one line (tap to open),
+     and everything goes back when the test ends. */
+  const liveHome = {};
+  function liveTop(card) {
+    if (!M.autoSteps) return;
+    const cc = $('callCard');
+    ['idleCard', 'driveCard'].forEach((id) => { const el = $(id); if (liveHome[id] && el.previousSibling !== liveHome[id] && el !== card) liveHome[id].after(el); });
+    if (card) {
+      if (!liveHome[card.id]) { liveHome[card.id] = document.createComment(card.id); card.before(liveHome[card.id]); }
+      cc.before(card); if ($('driveHow')) $('driveHow').open = false;
+    }
+    cc.classList.toggle('testing', !!card); cc.classList.remove('codesopen');
+    if (current && M.codesOnTop) renderCodeBox();
+    if (card) window.scrollTo(0, 0);
+  }
+  function showIdle(a) {
+    renderVerdict($('idleVerdict'), a.overall, a.stats ? 'Average idle ' + a.stats.mean + ' RPM over ' + a.stats.samples + ' readings' : '');
+    renderFindings($('idleFindings'), a.findings); foldCount('idleMore', 'What the idle found', a.findings.length + (a.findings.length === 1 ? ' item' : ' items'));
+    show($('idleResult'));
   }
   function drawSpark(pts) {
     const c = $('spark'), g = c.getContext('2d');
@@ -1127,12 +1208,46 @@
     const a = OBD.assessDrive(r, { stored: current.scan.stored, pending: current.scan.pending }, aft,
       { lane: !!M.lane, manual, gears: manual ? null : M.checks ? M.checks.gears(current) : current.decoded && current.decoded.gears, felt: current.driveFelt });
     current.drive = { start: r.start, end: r.end, stats: a.stats, lane: !!M.lane, felt: current.driveFelt || null, rate: r.rate }; current.driveAssessment = a;
-    renderVerdict($('driveVerdict'), a.overall, a.stats ? a.stats.minutes + ' min, ' + a.stats.miles + ' mi, top ' + a.stats.maxMph + ' mph' : '');
-    renderFindings($('driveFindings'), a.findings); show($('driveResult')); foldCount('driveMore', 'What the drive found', a.findings.length + (a.findings.length === 1 ? ' item' : ' items'));
+    if (M.quietDrive) quietDrive(current, a);
+    else {
+      renderVerdict($('driveVerdict'), a.overall, a.stats ? a.stats.minutes + ' min, ' + a.stats.miles + ' mi, top ' + a.stats.maxMph + ' mph' : '');
+      renderFindings($('driveFindings'), a.findings); show($('driveResult')); foldCount('driveMore', 'What the drive found', a.findings.length + (a.findings.length === 1 ? ' item' : ' items'));
+    }
     const flare = a.findings.some((f) => f.flare);
     show($('feltBox'), flare);
     $('feltYes').className = 'btn' + (current.driveFelt === 'yes' ? ' dark' : ''); $('feltNo').className = 'btn' + (current.driveFelt === 'no' ? ' dark' : '');
     after();
+  }
+  /* Auction drive result (Jonathan, Dec 30): no length, time or top speed on screen (still stored); the box says
+     the drive's own result in words that can't be read as a verdict on the truck ("Drive done: ..."), names what
+     wasn't checked (hard pull, boost), and shows "Shifts" and "No new codes" with a check mark. Anything else that's
+     fine stays off; only problems are listed. */
+  function quietDrive(rec, a) {
+    const bad = a.findings.filter((f) => f.level === 'problem' || f.level === 'watch');
+    const cv = M.checks && M.checks.cruiseVerdict ? M.checks.cruiseVerdict(rec) : null;
+    if (cv && cv.flag) bad.unshift({ level: 'watch', title: cv.title, detail: cv.detail });
+    const turbo = !!(M.checks && M.checks.turbo && M.checks.turbo(rec)), b = rec.boost || {};
+    const turboCode = codeRows(rec).some((r) => causeOf(r.code) === 'Turbo');
+    const missing = [];
+    if (!(rec.hardRuns > 0)) missing.push('no hard pull from a stop');
+    else if (turbo && !b.read) missing.push('boost not checked');
+    let level = a.overall, head;
+    if (bad.length) head = 'Drive done: ' + bad[0].title.replace(/:.*$/, '').toLowerCase().replace(/^\w/, (x) => x.toUpperCase()) + (bad.length > 1 ? ' (+' + (bad.length - 1) + ' more)' : '');
+    else if (missing.length) { head = 'Drive done: ' + missing.join(', '); if (level === 'good') level = 'watch'; }
+    else head = 'Drive done: no problems found';
+    const el = $('driveVerdict'); el.className = 'verdict ' + level; el.textContent = '';
+    const k = document.createElement('span'); k.className = 'kpi'; k.textContent = head; el.appendChild(k);
+    const oks = [];
+    if (a.findings.some((f) => f.level === 'good' && /^Shifts looked clean|^Small RPM blips/.test(f.title))) oks.push('Shifts \u2705');
+    if (a.findings.some((f) => f.level === 'good' && /^No new codes/.test(f.title))) oks.push('No new codes \u2705');
+    if (cv && cv.level === 'good') oks.push('No misfires at cruise \u2705');
+    else if (cv && !cv.checked) oks.push('Cruise misfires not checked');
+    // Boost: shown when it matters (a turbo code on the truck) or when it couldn't be read on a turbo truck
+    if (turbo && rec.hardRuns > 0) { if (!b.read) oks.push('Boost not read'); else if (turboCode) oks.push('Boost peak ' + b.peakPsi + (b.maxed ? '+' : '') + ' psi'); }
+    if (oks.length) { const sub = document.createElement('span'); sub.textContent = oks.join('   '); el.appendChild(sub); }
+    renderFindings($('driveFindings'), bad); show($('driveMore'), bad.length > 0);
+    foldCount('driveMore', 'What the drive found', bad.length + (bad.length === 1 ? ' item' : ' items'));
+    show($('driveResult'));
   }
   // Manual transmission (from the VIN lookup): shift checks and the slip question don't apply
   function isManual(rec) { return /manual|standard/i.test((rec && rec.decoded && rec.decoded.trans) || ''); }
@@ -1140,11 +1255,15 @@
   async function startDrive(opts) {
     if (!elm || busy || !current) return;
     const rec = current, auto = !!(opts && opts.auto);
+    if (!auto) rec.handEnded = false;   // Record another test drive: auto start comes back for this truck
     // Rolling again after the drive settled: carry on the same drive (Auction: the whole outing is one drive)
     const prev = auto && M.autoSteps && lastDrive && lastDrive.id === rec.id && lastDrive.r ? lastDrive.r : null, prevS = prev ? prev.samples : [];
     let peak = prevS.reduce((x, s) => Math.max(x, s.mph || 0), 0), stopAt = 0, offAt = 0;   // auto end: over 15 mph, then stopped (6 s, or Auction's driveSettleSecs), or the engine off
-    let lowAt = 0, armed = true, recheck = false, enough = null;   // hard pull: from under hardFromMph to hardToMph within hardSecs
-    busy = true; setPill(); show($('driveBtn'), false); show($('driveLive')); show($('driveResult'), false);
+    // Hard pull: from under hardFromMph to hardToMph within hardSecs. lowAt starts from the watcher's last slow reading:
+    // before Dec 30 it started at 0, so the launch that started the drive (already past 8 mph on the first reading)
+    // never counted, which is why the Dec 30 drive to 65 mph didn't finish by itself.
+    let lowAt = (opts && opts.lowAt) || 0, armed = true, recheck = false, enough = null, pullAt = 0, idleAt = 0, idleNext = false, coolF = null, cruiseAtPull = 0;   // hard pull: from under hardFromMph to hardToMph within hardSecs
+    busy = true; driving = true; endedByHand = false; resumeUntil = 0; setPill(); show($('driveBtn'), false); show($('driveLive')); show($('driveResult'), false); liveTop($('driveCard'));
     let wake = null; try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
     if (current.demo) { OBD.DEMO_TRUCK.demoRunning = true; OBD.DEMO_TRUCK.driveAt = Date.now(); }
     driveAbort = new AbortController();
@@ -1154,9 +1273,34 @@
       const t0iso = prev ? prev.start : new Date().toISOString();
       // After each hard pull, once it slows under 25 mph: codes (pending too) and each cylinder's misfire count again,
       // and the call updates while still driving
+      // Cruise misfire windows (Auction checks): counters read when a steady 45-62 mph stretch has held 5 s, and again
+      // 20 s later (or when it ends after at least 8 s). Each read pauses the live readings for a second or two.
+      let cSince = 0, cBase = null, cBusy = false;
+      const cruiseStep = async (S, last) => {
+        if (!(M.quietDrive && M.checks && M.checks.cruise) || !elm || cBusy || last.mph == null) return;   // Auction only
+        const steady = last.mph >= 45 && last.mph <= 62 && (last.rpm == null || last.rpm < 2300);
+        const closeWin = async () => {
+          cBusy = true; const mis = await OBD.readMisfires(elm); cBusy = false;
+          const part = S.filter((x) => x.t >= cBase.t && x.mph != null);
+          const avgOf = (k) => { const v = part.filter((x) => x[k] != null).map((x) => x[k]); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null; };
+          const w = { t0: new Date(cBase.t).toISOString(), secs: Math.round((last.t - cBase.t) / 1000), mph: avgOf('mph'), rpm: avgOf('rpm'), load: avgOf('load'), d: M.checks.cruiseDelta(cBase.mis, mis), start: cBase.mis, end: mis };
+          if (w.d) { M.checks.addCruise(rec, w); connLog('Cruise misfire check: ' + w.secs + ' s at ' + w.mph + ' mph, ' + (w.d.filter((x) => x.n).map((x) => 'cyl ' + x.cyl + ' +' + x.n).join(', ') || 'no misfires')); }
+          cBase = null;
+        };
+        if (steady) {
+          cSince = cSince || last.t;
+          if (!cBase && last.t - cSince > 5000) { cBusy = true; const mis = await OBD.readMisfires(elm); cBusy = false; if (mis) cBase = { t: Date.now(), mis }; else cSince = Infinity; }
+          else if (cBase && last.t - cBase.t > 20000) { await closeWin(); cSince = last.t; }
+        } else { if (cBase && last.t - cBase.t > 8000) await closeWin(); cBase = null; cSince = 0; }
+      };
       const between = async (S) => {
         const last = S[S.length - 1];
-        if (!recheck || !elm || !last || last.mph == null || last.mph > 25) return;
+        if (last) await cruiseStep(S, last);
+        // Finished on enough, still rolling at speed: wait for a cruise stretch (or for it to slow under 40) before ending
+        if (enough && last && last.mph != null && driveAbort && (last.mph < 40 || !(M.checks && M.checks.cruise) || ((rec.auctionChecks || {}).cruise || []).length > cruiseAtPull)) { driveAbort.abort(); return; }
+        // Recheck once it slows under 25 mph, or (Auction) 5 seconds after the pull, so a quick 0-45 that keeps rolling still finishes
+        if (!recheck || !elm || !last || last.mph == null) return;
+        if (last.mph > 25 && !(M.autoSteps && M.holdCall && pullAt && last.t - pullAt > 5000)) return;
         recheck = false;
         const rr = { start: t0iso, samples: prevS.concat(S), errors: [], multi: false, rate: null };
         const aft = await OBD.afterDrive(elm);
@@ -1167,19 +1311,25 @@
         // Auction: a hard pull and the code and misfire recheck after it is all the drive needs, so it finishes here
         // (Jonathan, Dec 30: "when it has enough for the test drive it should it just complete"). Before, it waited
         // until the truck sat stopped for driveSettleSecs (25 s) or the engine went off.
-        if (M.autoSteps && M.holdCall && rec.hardRuns > 0 && driveAbort) { enough = { r: rr, aft }; driveAbort.abort(); }
+        if (M.autoSteps && M.holdCall && rec.hardRuns > 0 && driveAbort) { enough = { r: rr, aft }; cruiseAtPull = ((rec.auctionChecks || {}).cruise || []).length; if (last.mph < 40 || !(M.checks && M.checks.cruise)) driveAbort.abort(); }
       };
-      const r = await OBD.driveLog(elm, { signal: driveAbort.signal, supported: current.scan.supported, between, extras: M.checks && M.checks.driveExtras ? M.checks.driveExtras(current, OBD) : [], onSample: (smp) => {
+      const turbo = !!(M.checks && M.checks.turbo && M.checks.turbo(rec)), sup = new Set(current.scan.supported || []);
+      if (turbo && !rec.baroKpa && sup.has(0x33)) { const b = await OBD.readPid(elm, 0x33); if (b) rec.baroKpa = b[0]; }
+      const r = await OBD.driveLog(elm, { signal: driveAbort.signal, supported: current.scan.supported, between, always: turbo ? [[0x0b, 'mapKpa', (d) => d[0]]] : [], extras: M.checks && M.checks.driveExtras ? M.checks.driveExtras(current, OBD) : [], onSample: (smp) => {
         if (smp.mph != null) $('mphNow').textContent = Math.round(smp.mph);
         if (M.autoSteps && smp.mph != null) {
           peak = Math.max(peak, smp.mph);
           if (peak >= 15 && smp.mph < 1) { stopAt = stopAt || smp.t; if (smp.t - stopAt > (M.driveSettleSecs || 6) * 1000 && driveAbort) driveAbort.abort(); } else stopAt = 0;
           if (smp.rpm != null && smp.rpm < 200 && !(smp.mph >= 1)) { offAt = offAt || smp.t; if (smp.t - offAt > 4000 && driveAbort) driveAbort.abort(); } else offAt = 0;   // engine off
+          // Idle test not done yet and it's sitting at a stop, engine idling: pause the drive and run it (Dec 30: "Should
+          // it recognize I'm idle and run the idle test?"). The drive keeps what it has and carries on when it rolls.
+          if (smp.coolantF != null) coolF = smp.coolantF;
+          if (M.holdCall && !rec.idleAssessment && smp.mph < 1 && smp.rpm > 400 && smp.rpm < (coolF != null && coolF < 160 ? 1400 : 1200)) { idleAt = idleAt || smp.t; if (smp.t - idleAt > 4000 && driveAbort && !enough) { idleNext = true; driveAbort.abort(); } } else idleAt = 0;
         }
         if (M.holdCall && smp.mph != null) {
           if (smp.mph < M.hardFromMph) { lowAt = smp.t; armed = true; }
           else if (armed && lowAt && smp.mph >= M.hardToMph && smp.t - lowAt <= M.hardSecs * 1000) {
-            armed = false; rec.hardRuns = (rec.hardRuns || 0) + 1; recheck = true;
+            armed = false; rec.hardRuns = (rec.hardRuns || 0) + 1; recheck = true; pullAt = smp.t;
             connLog('Hard pull ' + rec.hardRuns + ': ' + Math.round(smp.mph) + ' mph in ' + Math.round((smp.t - lowAt) / 1000) + ' s');
             stage(M.driveName, 'wait', 'Hard pull recorded');
           }
@@ -1198,6 +1348,7 @@
         connLog('Drive kept with ' + r.samples.length + ' readings after the scanner dropped');
         return;
       }
+      if (turbo) boostOf(rec, r.samples);
       // Finished on enough (hard pull + recheck just now): those codes are the after-drive read
       let aft = enough && enough.aft;
       if (!aft) {
@@ -1210,14 +1361,26 @@
       if (!prev) current.driveFelt = null;
       lastDrive = { id: current.id, r, aft };
       assessDriveNow();
-      if (M.autoSteps && M.stages) finished = true;
+      if (M.autoSteps && M.stages && !idleNext) finished = true;
     } catch (e) {
       err($('scanErr'), !transport ? 'The scanner dropped during the ' + M.driveName.toLowerCase() + '. What it recorded is kept.' : M.driveName + ' stopped: ' + ((e && e.message) || 'unknown error'));
     } finally {
       if (wake) try { wake.release(); } catch (e) {}
-      busy = false; setPill(); show($('driveLive'), false); show($('driveBtn')); $('driveBtn').textContent = 'Record another ' + M.driveName.toLowerCase(); stageNow();
+      busy = false; driving = false; if (endedByHand) { rec.handEnded = true; resumeUntil = Date.now() + 20000; setTimeout(() => { if (!busy) stageNow(); }, 20500); }
+      setPill(); show($('driveLive'), false); show($('driveBtn')); $('driveBtn').textContent = 'Record another ' + M.driveName.toLowerCase(); liveTop(null); if (!idleNext) stageNow();
       if (finished && current === rec) doneSignal(rec);
+      if (idleNext && current === rec && elm) { connLog('Stopped and idling mid-drive: running the idle test'); setTimeout(() => runIdle(idleSecs(), { atStop: true }), 0); }
     }
+  }
+  // Peak boost from manifold pressure (PID 0B) over the truck's barometric pressure (PID 33, else 100 kPa). Read
+  // through 0B it tops out at 255 kPa, so a very high boost would show as at least that. Untested on a real truck.
+  function boostOf(rec, samples) {
+    const maps = samples.filter((x) => x.mapKpa != null).map((x) => x.mapKpa);
+    const prev = rec.boost || {};
+    if (!maps.length) { rec.boost = Object.assign(prev, { read: !!prev.read }); return; }
+    const baro = rec.baroKpa || 100, peak = Math.max(...maps);
+    const psi = Math.max(0, Math.round((peak - baro) * 0.1450377 * 10) / 10);
+    rec.boost = { read: true, peakPsi: Math.max(psi, prev.peakPsi || 0), baroKpa: rec.baroKpa || null, maxed: peak >= 255 };
   }
   // One clear "done" so he doesn't have to look: a buzz, and with read-out on, the words and then the call
   function doneSignal(rec) {
@@ -1381,18 +1544,38 @@
     // early Bid misleads). A serious problem still shows at once.
     const held = !!(m.holdCall && level !== 'problem' && !(rec.hardRuns > 0));
     // Before the hard pull only what's sure shows (hard flags make it Walk away above); anything less waits for load
-    if (held) { level = 'wait'; why = 'Nothing serious yet. ' + (rec.driveAssessment ? 'Driven, but no hard pull from a stop to ' + m.hardToMph + '+ mph was recorded, so no call yet.' : 'Needs a hard pull from a stop to ' + m.hardToMph + '+ mph.'); }
+    // A turbo code on the truck (stored, pending or still remembered after a clear) shows as Caution until the hard
+    // pull: the pull is what checks boost (Jonathan, Dec 30: "green/yellow(caution)/red, then right underneath are the codes")
+    const turboCodes = held && m.codesOnTop ? codeRows(rec).filter((r) => causeOf(r.code) === 'Turbo').map((r) => r.code) : [];
+    if (turboCodes.length) { level = 'watch'; why = 'Turbo code ' + turboCodes.join(', ') + ' on this truck. ' + (rec.driveAssessment ? 'No hard pull from a stop to ' + m.hardToMph + '+ mph yet, so boost isn\u2019t checked.' : 'Needs a hard pull from a stop to ' + m.hardToMph + '+ mph to check boost.'); }
+    else if (held) { level = 'wait'; why = 'Nothing serious yet. ' + (rec.driveAssessment ? 'Driven, but no hard pull from a stop to ' + m.hardToMph + '+ mph was recorded, so no call yet.' : 'Needs a hard pull from a stop to ' + m.hardToMph + '+ mph.'); }
+    // A code the truck still remembers after a clear (permanent, no longer stored) keeps it yellow, even after a good
+    // hard pull (Jonathan, Dec 30: "if the code is remembered and not fixed/cleared, it should stay yellow so i'm
+    // aware when bidding"). Red rules are unchanged; green only once the truck no longer remembers it.
+    let reason = null;
+    const kept = m.codesOnTop ? clearedInfo(rec).kept : [];
+    if (kept.length && !held && (level === 'good' || level === 'watch')) {
+      const b = rec.boost || {}, turboKept = kept.some((c) => causeOf(c) === 'Turbo');
+      const keptWhy = kept.map((c) => (causeOf(c) ? causeOf(c) + ' code ' : 'Code ') + c).join(', ') + ' cleared, not proven fixed.' + (turboKept && rec.hardRuns > 0 && b.read ? ' Boost on the hard pull: ' + b.peakPsi + ' psi.' : '');
+      if (level === 'good') { level = 'watch'; why = keptWhy; reason = (causeOf(kept[0]) || 'code') + ' code cleared'; } else why = keptWhy + ' ' + why;
+    }
     const checked = ['scan'];
     if (rec.idleAssessment) checked.push('idle'); if (rec.driveAssessment) checked.push(m.driveName.toLowerCase()); if (rec.crankAssessment) checked.push('battery');
-    return { level, word: level === 'wait' ? 'Not yet' : words[level], why: why.trim(), flags, mb, checked, driveDone: !!rec.driveAssessment, held, m };
+    return { level, word: level === 'wait' ? 'Not yet' : words[level], why: why.trim(), flags, mb, checked, driveDone: !!rec.driveAssessment, held, m, turbo: turboCodes.length > 0, reason };
   }
   function renderCall() {
     if (!current || !isBid()) return;
     const c = theCall(current); current.call = { word: c.word, level: c.level, bid: c.mb ? c.mb.bid : null };
     $('callCard').className = 'card callcard ' + c.level;
     const w = $('callWord'); w.className = 'word ' + c.level; w.textContent = c.word;
+    // The banner says why in a word or two ("Caution: turbo"), from the top reason (Jonathan, Dec 30)
+    if ($('callReason')) { const hasCode = (f) => /\b[PCBU][0-9A-F]{4}\b/.test(f.title + ' ' + f.detail) ? 0 : 1;
+      const top = c.reason ? { title: c.reason, detail: '' } : c.held ? (c.turbo ? { title: 'Turbo', detail: '' } : null) : [...c.flags].sort((a, b) => ((a.sev === 'hard' ? 0 : 2) + hasCode(a)) - ((b.sev === 'hard' ? 0 : 2) + hasCode(b)))[0];
+      const code = top && ((top.title + ' ' + top.detail).match(/\b[PCBU][0-9A-F]{4}\b/) || [])[0];
+      const why1 = top ? (code && causeOf(code)) || top.title.replace(/[.:(].*$/, '').replace(/\s+(P|C|B|U)[0-9A-F]{4}.*$/, '').trim() : '';
+      $('callReason').textContent = M.codesOnTop && why1 ? why1.toLowerCase() : ''; }
     $('callWho').textContent = [current.decoded ? current.decoded.label : (current.vin || ''), current.stock ? M.stockShort + ' ' + current.stock : ''].filter(Boolean).join(' \u00b7 ');
-    $('callWhy').textContent = c.why + (c.held ? '' : ' Checked: ' + c.checked.join(', ') + (c.driveDone ? '.' : '. ' + M.driveName + ' not done yet.')) + (c.level === 'problem' && M.problemNote ? ' ' + M.problemNote : '');
+    $('callWhy').textContent = c.why + (c.held || M.codesOnTop ? '' : ' Checked: ' + c.checked.join(', ') + (c.driveDone ? '.' : '. ' + M.driveName + ' not done yet.')) + (c.level === 'problem' && M.problemNote ? ' ' + M.problemNote : '');
     const ul = $('flags'); ul.textContent = '';
     // Compact: the reasons as one line each (tap for the detail), hard ones first, three shown and a "more" for the rest
     const tight = !!M.compact, fl = c.held ? [] : tight ? [...c.flags].sort((a, b) => (a.sev === 'hard' ? 0 : 1) - (b.sev === 'hard' ? 0 : 1)) : c.flags;
@@ -1496,6 +1679,8 @@
     current = rec; M = modeOf(rec); match = null; pickOpen = false; lastDrive = null;
     applyListed(rec);
     applyMode(); renderVehicle(); renderScan(); prepIdle(); renderEstimate(); renderChecks(); stageNow(); showPhoto(rec);
+    if (rec.idleAssessment) showIdle(rec.idleAssessment);
+    if (rec.driveAssessment && M.quietDrive) quietDrive(rec, rec.driveAssessment);
     $('notes').value = rec.notes || ''; $('salePrice').value = rec.salePrice || ''; $('payoff').value = rec.payoff || '';
     if (isBid()) { renderBid(); renderCall(); }
     if (isMonday() && !rec.sent) lookupMatch();
@@ -1600,6 +1785,32 @@
     } catch (e) {
       if (e && e.name === 'AbortError') return;
       msg.className = 'notice err'; msg.textContent = 'Couldn\u2019t share. Use Save PDF instead.'; show(msg);
+    }
+  }
+
+  /* Everything the app saved for one scan, as text to paste into the chat with Claude (Jonathan, Dec 30: he
+     couldn't send last night's 2014 Lariat). Codes, raw replies, misfire counts, idle and drive results, auction
+     checks and answers. Left out: prices, max bid, payoff, what was paid, the estimate, notes, the photo and any key. */
+  function claudeData(rec) {
+    const drop = new Set(['salePrice', 'payoff', 'call', 'listed', 'estimate', 'paid', 'outcome', 'notes', 'photo', 'sent', 'tech', 'equity']);
+    const out = { app: 'Vehicle Scan test', version: (document.querySelector('meta[name=version]') || {}).content || '', saved: new Date().toISOString() };
+    for (const [k, v] of Object.entries(rec)) if (!drop.has(k) && !/price|bid|token|key|cost|fee/i.test(k)) out[k] = v;
+    if (rec.call) out.callWord = rec.call.word;
+    return out;
+  }
+  async function sendToClaude(rec) {
+    const r = rec || current; if (!r) return;
+    const label = (r.decoded && r.decoded.label) || r.vin || 'vehicle';
+    const text = 'Vehicle Scan data for Claude: ' + label + ', ' + new Date(r.at).toLocaleString() + '\n' + JSON.stringify(claudeData(r));
+    const msg = $('sumMsg');
+    try {
+      if (navigator.share) { await navigator.share({ title: 'Vehicle Scan data: ' + label, text }); return; }
+      await navigator.clipboard.writeText(text);
+      if (msg) { msg.textContent = 'Copied. Paste it into your chat with Claude.'; show(msg); }
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      try { await navigator.clipboard.writeText(text); if (msg) { msg.textContent = 'Copied. Paste it into your chat with Claude.'; show(msg); } }
+      catch (e2) { if (msg) { msg.textContent = 'Couldn\u2019t share or copy on this phone.'; show(msg); } }
     }
   }
 
@@ -1884,7 +2095,8 @@
       const sent = m.id === 'checkin' ? (rec.sent ? ' \u00b7 sent' : rec.demo ? '' : ' \u00b7 not sent') : outcomeWords(rec) ? ' \u00b7 ' + outcomeWords(rec) : '';
       const grp = rec._group && rec._group.n > 1 ? ' \u00b7 ' + rec._group.n + ' scans' + (() => { const d = sinceLast(rec); return d && (d.added.length || d.gone.length) ? ' (' + [d.added.length ? 'new ' + d.added.join(' ') : '', d.gone.length ? 'gone ' + d.gone.join(' ') : ''].filter(Boolean).join(', ') + ')' : ''; })() : '';
       delete rec._group;
-      left.querySelector('span').textContent = (on ? '' : m.label + ' \u00b7 ') + label + ' \u00b7 ' + new Date(rec.at).toLocaleDateString() + (rec.demo ? ' (demo)' : '') + grp + sent + pend;
+      const d0 = new Date(rec.at), when = d0.toDateString() === today ? d0.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d0.toLocaleDateString() + ' ' + d0.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      left.querySelector('span').textContent = (on ? '' : m.label + ' \u00b7 ') + label + ' \u00b7 ' + when + (rec.demo ? ' (demo)' : '') + grp + sent + pend;
       l.classList.toggle('sel', comparing && pickedForCompare.some((x) => x.id === rec.id));
       left.onclick = () => {
         if (!comparing) return openSummary(rec);
@@ -1896,7 +2108,16 @@
       act.onclick = canSend ? () => send(rec, { fromHistory: true }) : () => openSummary(rec);
       if (ul.children[idx] !== l) ul.insertBefore(l, ul.children[idx] || null);   // move only when the order changed
     });
-    for (const [id, li] of old) if (!keep.has(id)) li.remove();
+    for (const [id, li] of old) if (!keep.has(id) && !li.classList.contains('olderrow')) li.remove();
+    // Today only hides older scans that are still kept: one row to show them (Dec 30: "it's only showing my last 5 scans")
+    const hiddenN = lane && $('todayOnly').checked ? store.get(LS.hist, []).filter((r) => r.mode === M.id && new Date(r.at).toDateString() !== today).length : 0;
+    let orow = ul.querySelector('.olderrow');
+    if (hiddenN) {
+      if (!orow) { orow = document.createElement('li'); orow.className = 'olderrow'; const b = document.createElement('button'); b.type = 'button'; b.className = 'btn link'; b.id = 'olderBtn';
+        b.onclick = () => { $('todayOnly').checked = false; renderHist(); }; orow.appendChild(b); }
+      orow.firstChild.textContent = 'Show older scans (' + hiddenN + ')'; ul.appendChild(orow);
+    } else if (orow) orow.remove();
+    show($('histCard'), h.length > 0 || hiddenN > 0);
   }
   /* Summary page for a saved scan: the same report that's shared or sent to monday.com */
   let sumRec = null;
@@ -2018,6 +2239,7 @@
   $('feltYes').onclick = () => felt('yes'); $('feltNo').onclick = () => felt('no');
   $('sumClose').onclick = () => $('sumDlg').close();
   $('sumShare').onclick = () => { if (sumRec) share(sumRec); };
+  $('sumClaude').onclick = () => { if (sumRec) sendToClaude(sumRec); };
   $('sumCust').onclick = () => { if (sumRec) share(sumRec, { customer: true }); };
   $('sumSend').onclick = async () => {
     if (!sumRec) return;
@@ -2050,7 +2272,10 @@
   $('compareBtn').onclick = () => { comparing = !comparing; pickedForCompare = []; $('compareBtn').textContent = comparing ? 'Cancel compare' : 'Compare 2'; renderHist(); };
   $('crankBtn').onclick = runCrank;
   $('driveBtn').onclick = startDrive;
-  $('driveEnd').onclick = () => { if (driveAbort) driveAbort.abort(); };
+  $('driveEnd').onclick = () => { if (driveAbort) { endedByHand = true; driveAbort.abort(); } };
+  $('stageEnd').onclick = (ev) => { ev.stopPropagation();
+    if (driving) { if (driveAbort) { endedByHand = true; driveAbort.abort(); } }
+    else if (resumeUntil > Date.now() && current) { resumeUntil = 0; current.handEnded = false; startDrive({ auto: true }); } };
   $('estAdd').onclick = addLine;
   $('shareBtn').onclick = () => share(current);
   $('custBtn').onclick = () => share(current, { customer: true });
