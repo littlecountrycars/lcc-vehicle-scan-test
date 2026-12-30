@@ -383,12 +383,20 @@ async function handsFree(browser, base) {
   ok(!(await page.isVisible('#idleBtn')) && !(await page.isVisible('#driveBtn')) && !(await page.isVisible('#crankMore')), 'no idle, drive or cranking buttons while it watches');
   ok((await page.textContent('#callWord')) === 'Not yet', 'no call yet: ' + await page.textContent('#callWhy'));
   ok(/Start the truck/.test(await page.textContent('#stageText')), 'bottom bar: ' + await page.textContent('#stageText'));
-  // Start the engine and sit there: the idle check runs by itself
-  await page.evaluate(() => { window.OBD.DEMO_TRUCK.demoRunning = true; });
+  // Start the engine and pull away at once (no idle test in park), then stop at a light (Dec 30: "Should it recognize
+  // I'm idle and run the idle test?")
+  await page.evaluate(() => { window.OBD.DEMO_TRUCK.demoRunning = true; window.OBD.DEMO_TRUCK.driveAt = Date.now(); });
+  await page.waitForFunction(() => !document.getElementById('driveLive').classList.contains('hidden'), null, { timeout: 15000 }).catch(() => {});
+  ok(await page.isVisible('#driveLive') && await page.$eval('#driveCard', (e) => e.nextElementSibling && e.nextElementSibling.id === 'callCard'), 'the drive takes the top of the screen while it runs');
+  ok(await page.isVisible('#stageEnd') && /End test drive/.test(await page.textContent('#stageEnd')), 'the bottom bar is the End test drive button while it drives, always on screen');
+  ok(/\(tap\)|No codes read/.test(await page.textContent('#callCodesHead')) && !(await page.isVisible('#codeRows')), 'codes shrink to one line during the test: ' + await page.textContent('#callCodesHead'));
+  await page.waitForTimeout(4000);
+  await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = 0; });   // stopped, idling
   await page.waitForSelector('#idleResult:not(.hidden)', { timeout: 60000 }).catch(() => {});
-  ok(await page.isVisible('#idleResult'), 'idle check ran by itself once the engine was running in park');
+  ok(await page.isVisible('#idleResult'), 'stopped and idling mid-drive: the idle test ran by itself');
+  ok(await page.evaluate(() => JSON.parse(localStorage.getItem('lccVS.history'))[0].idleAssessment.atStop === true), 'marked as taken at a stop (maybe in gear), so it can\u2019t be a red flag by itself');
   ok((await page.textContent('#callWord')) === 'Not yet', 'still no call after the idle (a misfire at idle waits for load)');
-  // Drive: roll, hard pull to 40+, slow down, stop
+  // Drives on: roll, hard pull to 40+
   await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = Date.now(); });
   await page.waitForFunction(() => /Hard pull/.test(document.querySelector('#stageText').textContent) || /hard pull/i.test(document.querySelector('#connLog').textContent), null, { timeout: 40000 }).catch(() => {});
   ok(/Hard pull 1/.test(await page.textContent('#connLog')), 'drive started by itself and recorded a hard pull: ' + ((await page.textContent('#connLog')).match(/Hard pull 1[^\n]*/) || [''])[0]);
@@ -398,12 +406,24 @@ async function handsFree(browser, base) {
   const doneIn = Math.round((Date.now() - slowAt) / 1000);
   ok(/^Done/.test(await page.textContent('#stageText')) && doneIn < 20, 'the drive finishes by itself once it has the hard pull and the recheck, without sitting stopped 25 s (' + doneIn + ' s): ' + await page.textContent('#stageText'));
   ok((await page.textContent('#callWord')) !== 'Not yet', 'codes and misfires rechecked after the hard pull, and the call shows: ' + await page.textContent('#callWord'));
+  const dv = await page.textContent('#driveVerdict');
+  ok(/^Drive done: /.test(dv) && !/\bmin\b|\bmi\b|top \d+ mph/.test(dv), 'drive result in plain words, no length, time or top speed: ' + dv);
+  ok(await page.$eval('#driveCard', (e) => !(e.nextElementSibling && e.nextElementSibling.id === 'callCard')), 'when the drive ends the call is back on top');
+  ok(await page.evaluate(() => { const b = JSON.parse(localStorage.getItem('lccVS.history'))[0].boost; return b && b.read && b.peakPsi > 10; }), 'boost read on the pull (EcoBoost)');
   await page.waitForTimeout(2500);
   const st = await page.evaluate(() => window.__stages), said = await page.evaluate(() => window.__said);
   ok(!st.concat(said).some((t) => /phone|hands off|don.t touch|foot off/i.test(t)), 'nothing tells him to put the phone down or what to do with his hands or feet');
   const working = st.slice(st.findIndex((t) => /^Running idle test/.test(t)), st.findIndex((t) => /^Done/.test(t))).map((t) => t.split(' | ')[0]);
   ok(working.length && working.every((t) => /^(Running idle test|Ready for test drive|Test drive)$/.test(t)), 'while it works the bar only says "Running idle test" and "Test drive": ' + [...new Set(working)].join(', '));
   ok(said.includes('Test drive done.') && said.some((t) => /^(Bid|Caution|Walk away)\./.test(t)), 'one spoken "Test drive done." and then the call: ' + said.slice(-3).join(' / '));
+  // Record another, then End test drive by hand while still moving: it stays ended (no auto restart), Resume is one tap
+  await page.click('#driveBtn'); await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = Date.now(); });
+  await page.waitForFunction(() => !document.getElementById('stageEnd').classList.contains('hidden') && /End/.test(document.getElementById('stageEnd').textContent), null, { timeout: 15000 }).catch(() => {});
+  await page.waitForTimeout(3000);
+  await page.$eval('#stageEnd', (e) => e.click());
+  await page.waitForTimeout(6000);
+  ok(!(await page.isVisible('#driveLive')) && /Resume/.test(await page.textContent('#stageEnd')), 'End test drive while still moving: it stays ended, and Resume is offered for a stray tap');
+  await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = 0; });
   // Rolls back to the lane: the finished drive doesn't start again. Then the scanner is unplugged
   await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = Date.now(); });
   await page.waitForTimeout(6000);
@@ -420,6 +440,11 @@ async function handsFree(browser, base) {
   ok(/Picked up where you left off/.test(await page.textContent('#toast')), 'plugged back in: reconnected by itself and picked up the same truck');
   ok(await page.isVisible('#idleResult') && (await page.textContent('#callWord')) !== 'Not yet', 'same appraisal back on screen: idle result and the call (' + await page.textContent('#callWord') + ')');
   ok((await page.$$('#hist li')).length === 1, 'one row in Recents, not a second scan');
+  // The page is reopened (a new version of the app): the same truck picks up where it was
+  await page.reload();
+  await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 }).catch(() => {});
+  await page.waitForFunction(() => /Picked up where you left off/.test(document.querySelector('#toast').textContent), null, { timeout: 30000 }).catch(() => {});
+  ok(await page.isVisible('#idleResult') && (await page.textContent('#callWord')) !== 'Not yet' && (await page.$$('#hist li')).length === 1, 'reopening the page picks the same scan back up (idle, drive and call kept)');
   await page.fill('#salePrice', '30000'); await page.waitForTimeout(300);
   ok(await page.isVisible('#callBid') && /\$/.test(await page.textContent('#callBidAmt')), 'max bid dollars show once a sale price is in: ' + await page.textContent('#callBidAmt'));
   ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
@@ -551,7 +576,9 @@ async function codesTop(browser, base) {
   await page.click('#demoBtn');
   await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
   await page.waitForTimeout(300);
-  ok(await page.$eval('#callCard', (e) => e.firstElementChild.id === 'callCodes') && await page.isVisible('#callCodes'), 'codes are the first thing in the call card, above the call');
+  ok(await page.$eval('#callCard', (e) => e.firstElementChild.classList.contains('call') && document.getElementById('callWhy').nextElementSibling.id === 'callCodes') && await page.isVisible('#callCodes'),
+    'the call banner comes first, the codes right under it (Dec 30: "top should show green/yellow/red, then right underneath are the codes")');
+  ok(/cam timing/.test(await page.textContent('#callReason')), 'the banner says why in a word: ' + await page.textContent('#callWord') + ': ' + await page.textContent('#callReason'));
   // Nothing runs off the side of the phone (Dec 30: the one-line code rows made the whole page wider than the screen)
   const wide = () => page.evaluate(() => { const w = document.documentElement.clientWidth, out = [];
     if (document.documentElement.scrollWidth > w) out.push('page ' + document.documentElement.scrollWidth + ' > ' + w);
@@ -561,6 +588,7 @@ async function codesTop(browser, base) {
   ok(!over.length, 'nothing wider than a 360 px phone with 5 codes on screen' + (over.length ? ': ' + over.join(', ') : ''));
   ok(/U0462-82/.test(await page.textContent('#codeRows')) && /P0299/.test(await page.textContent('#codeRows')), 'module codes and a remembered P0299 listed');
   const rows = await page.textContent('#codeRows'), head = await page.textContent('#callCodesHead');
+  ok(/P0016\s*Cam timing/.test(rows) && /P0299\s*Turbo/.test(rows) && /U0462-82\s*Gauges/.test(rows), 'each code has a one-word cause beside it');
   ok(/P0016/.test(rows) && /Stored, light off/.test(rows), 'P0016 shows as stored, light off: ' + rows.replace(/\s+/g, ' ').slice(0, 160));
   ok(/Sent by: Engine computer/.test(rows), 'and says the engine computer sent it');
   ok(/Camshaft/.test(rows) || /Red flag: Camshaft code P0016/.test(rows), 'the row says what it means and that it\u2019s the red flag');
@@ -597,7 +625,7 @@ async function codesTop(browser, base) {
   await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
   await page.waitForTimeout(300);
   const kept = await page.textContent('#codeRows'), cl2 = await page.textContent('#clearLine');
-  ok(/P0016/.test(kept) && /Cleared, but the vehicle still remembers it/.test(kept) && /still remembers: P0016/.test(cl2), 'a cleared code the truck still remembers (permanent) shows as such: ' + cl2);
+  ok(/P0016/.test(kept) && /Cleared, still remembered/.test(kept) && /still remembers: P0016/.test(cl2), 'a cleared code the truck still remembers (permanent) shows as such: ' + cl2);
   ok(/Codes cleared recently/.test(await page.textContent('#flags')), 'a recent clear counts in the call the way it already did (Codes cleared recently)');
   ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await ctx.close();

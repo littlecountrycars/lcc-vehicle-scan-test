@@ -241,6 +241,9 @@
     const idleRpm = DEMO_TRUCK['010C'];
     DEMO_TRUCK['010C'] = () => DEMO_TRUCK.driveAt ? '41 0C ' + b2(Math.round(demoDrive().rpm * 4)) : idleRpm();
     DEMO_TRUCK['0111'] = '41 11 30';
+    // Manifold pressure (boost on this EcoBoost) and barometric pressure: about 13 psi of boost while it pulls
+    DEMO_TRUCK['010B'] = () => DEMO_TRUCK.driveAt ? '41 0B ' + hex2((Date.now() - DEMO_TRUCK.driveAt) < 22000 ? 190 : 105) : '41 0B 23';
+    DEMO_TRUCK['0133'] = '41 33 61';
     const cyl = [3, 2, 61, 4, 1, 0, 2, 3];
     // Cylinder 3's count this trip keeps climbing while it runs, faster under load (a weak coil or plug)
     let mis3 = 40, misAt = 0;
@@ -816,7 +819,7 @@
   /* ---------- Test drive recorder ---------- */
   /* Several PIDs in one request ("010D0C04"): CAN trucks answer them all in one reply, which roughly
      halves the trips to a slow Bluetooth adapter. Lengths say where each PID's data ends in the reply. */
-  const PID_LEN = { 0x04: 1, 0x05: 1, 0x06: 1, 0x07: 1, 0x08: 1, 0x09: 1, 0x0c: 2, 0x0d: 1, 0x0e: 1, 0x11: 1, 0xa4: 4 };
+  const PID_LEN = { 0x0b: 1, 0x0f: 1, 0x10: 2, 0x33: 1, 0x04: 1, 0x05: 1, 0x06: 1, 0x07: 1, 0x08: 1, 0x09: 1, 0x0c: 2, 0x0d: 1, 0x0e: 1, 0x11: 1, 0xa4: 4 };
   function parseMulti(msgs, pids) {
     const out = {};
     for (const m of msgs) {
@@ -837,6 +840,8 @@
     const supported = new Set(opts.supported || []);
     const S = []; const r = { start: new Date().toISOString(), samples: S, errors: [], multi: false };
     const get = async (pid) => { try { return pidData(parseMessages(await elm.send('01' + hex2(pid), 2000), elm.isCan), pid); } catch (e) { return null; } };
+    // Read on every sample, not in turn (Auction: manifold pressure on a turbo truck, so a quick pull's peak boost isn't missed)
+    const always = (opts.always || []).filter(([pid]) => !supported.size || supported.has(pid));
     const extras = [[0x05, 'coolantF', (d) => Math.round((d[0] - 40) * 9 / 5 + 32)], [0x04, 'load', (d) => Math.round(d[0] * 100 / 255)], [0x11, 'throttle', (d) => Math.round(d[0] * 100 / 255)], ...(opts.extras || [])]
       .filter(([pid]) => !supported.size || supported.has(pid));
     // Try the one-request way first (CAN only); fall back to one PID at a time if the adapter or truck won't
@@ -848,12 +853,13 @@
       const s = { t: Date.now() };
       const ex = extras.length ? extras[k++ % extras.length] : null;
       if (multi) {
-        const pids = [0x0d, 0x0c].concat(ex ? [ex[0]] : []);
+        const pids = [0x0d, 0x0c].concat(always.map((a) => a[0]), ex && !always.some((a) => a[0] === ex[0]) ? [ex[0]] : []).slice(0, 6);
         let got = {};
         try { got = parseMulti(parseMessages(await elm.send('01' + pids.map(hex2).join(''), 2500), elm.isCan), pids); } catch (e) {}
         if (got[0x0d] && got[0x0c]) { r.multi = true; tries = 0;
           s.mph = got[0x0d][0] * 0.621371; s.rpm = ((got[0x0c][0] << 8) + got[0x0c][1]) / 4;
           if (ex && got[ex[0]]) s[ex[1]] = ex[2](got[ex[0]]);
+          for (const [pid, key, fn] of always) if (got[pid]) s[key] = fn(got[pid]);
         } else if (++tries >= 3 && !r.multi) { multi = false; r.errors.push('Adapter does not take several PIDs at once; reading one at a time'); }
         else if (tries >= 3) { multi = false; r.errors.push('Several-PID reads stopped working; reading one at a time'); }
       }
@@ -861,6 +867,7 @@
         const sp = await get(0x0d); if (sp) s.mph = sp[0] * 0.621371;
         const rp = await get(0x0c); if (rp) s.rpm = ((rp[0] << 8) + rp[1]) / 4;
         if (ex) { const d = await get(ex[0]); if (d) s[ex[1]] = ex[2](d); }
+        for (const [pid, key, fn] of always) { const d = await get(pid); if (d) s[key] = fn(d); }
       }
       if (s.mph != null || s.rpm != null) { S.push(s); onSample(s, S); }
       else await sleep(150);
@@ -926,6 +933,7 @@
     } finally { try { await elm.send('ATH0', 2000); } catch (e) {} }
     return out;
   }
+  async function readPid(elm, pid) { try { return pidData(parseMessages(await elm.send('01' + hex2(pid), 2000), elm.isCan), pid); } catch (e) { return null; } }
   async function afterDrive(elm) {
     const raw = [];
     const q = async (cmd) => {
@@ -1258,7 +1266,7 @@
   const stockFromVin = (vin) => (vin && vin.length >= 6 ? vin.slice(-6).toUpperCase() : null);
   const OBD = { SerialTransport, BleTransport, DemoTransport, DEMO_TRUCK, Elm, runScan, assess, describeCode, codeSeverity,
     idleCheck, assessIdle, liveSpeedRpm, parseMode06, readMisfires, parseMulti, decodeGear, stockFromVin, fixFor, partLinks, crankTest, assessCrank, TIER_WORD,
-    freezeFrame, describeFreeze, moduleScan, assessModules, moduleFix, makeFamily, driveLog, afterDrive, whoSent, framesByEcu, clearCodes, assessDrive,
+    freezeFrame, describeFreeze, moduleScan, assessModules, moduleFix, makeFamily, driveLog, afterDrive, readPid, whoSent, framesByEcu, clearCodes, assessDrive,
     parseMessages, parseDtcs, parseVin, parseMonitors, parseSupport, vinCheckOk, decodeDtc, cleanLines };
   if (typeof module !== 'undefined' && module.exports) module.exports = OBD; else root.OBD = OBD;
 })(typeof window !== 'undefined' ? window : globalThis);
