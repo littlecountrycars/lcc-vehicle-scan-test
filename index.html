@@ -209,6 +209,7 @@ ul.coderows li .who { display: none; color: var(--muted); font-size: 13px; margi
 ul.coderows li.open .who { display: block; } ul.coderows li.open .cline { flex-wrap: wrap; }
 #callCodes, #callCodes * { max-width: 100%; } #callCodes { min-width: 0; overflow-wrap: anywhere; }
 .clearline { margin: 3px 0 0; font-size: 13px; } .clearline.recent { color: var(--problem); font-weight: 700; }
+.stagebtn { display: block; width: 100%; margin-top: 8px; min-height: 56px; border-radius: 12px; border: 0; background: var(--lcc-orange); color: var(--lcc-black); font: 700 20px var(--font-body); cursor: pointer; }
 .codefoot { display: flex; flex-wrap: wrap; min-width: 0; gap: 4px 10px; align-items: baseline; justify-content: space-between; margin-top: 4px; }
 .proof { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--surface); font-size: 12px; }
 .proof pre { margin: 2px 0 8px; white-space: pre-wrap; word-break: break-all; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
@@ -643,7 +644,7 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
   </form>
 </dialog>
 
-<div id="stageBar" class="stage hidden" role="status" aria-live="assertive"><b id="stageText"></b><span id="stageSub"></span></div>
+<div id="stageBar" class="stage hidden" role="status" aria-live="assertive"><b id="stageText"></b><span id="stageSub"></span><button id="stageEnd" type="button" class="stagebtn hidden">End test drive</button></div>
 <script src="obd.js"></script>
 <script src="modes/codes.js"></script>
 <script src="modes/checkin.js"></script>

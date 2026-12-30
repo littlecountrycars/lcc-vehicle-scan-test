@@ -388,7 +388,7 @@ async function handsFree(browser, base) {
   await page.evaluate(() => { window.OBD.DEMO_TRUCK.demoRunning = true; window.OBD.DEMO_TRUCK.driveAt = Date.now(); });
   await page.waitForFunction(() => !document.getElementById('driveLive').classList.contains('hidden'), null, { timeout: 15000 }).catch(() => {});
   ok(await page.isVisible('#driveLive') && await page.$eval('#driveCard', (e) => e.nextElementSibling && e.nextElementSibling.id === 'callCard'), 'the drive takes the top of the screen while it runs');
-  ok(!(await page.isVisible('#stageBar')), 'the bottom bar stays out of the way during the drive');
+  ok(await page.isVisible('#stageEnd') && /End test drive/.test(await page.textContent('#stageEnd')), 'the bottom bar is the End test drive button while it drives, always on screen');
   ok(/\(tap\)|No codes read/.test(await page.textContent('#callCodesHead')) && !(await page.isVisible('#codeRows')), 'codes shrink to one line during the test: ' + await page.textContent('#callCodesHead'));
   await page.waitForTimeout(4000);
   await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = 0; });   // stopped, idling

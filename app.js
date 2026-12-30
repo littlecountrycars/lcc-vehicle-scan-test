@@ -1001,10 +1001,15 @@
     if (tap) sub = (sub ? sub + ' \u00b7 ' : '') + 'Tap here for the next truck';
     if ($('stageText').textContent !== text && !/^Done/.test(text) && !/s left/.test(sub || '')) say(text);   // read-out: each new step once (the call itself is read separately)
     $('stageText').textContent = text; $('stageSub').textContent = sub || ''; show($('stageSub'), !!sub);
-    // While a test runs in Auction the live card is at the top and says the same, so the bar stays out of the way
-    const quiet = !!(M.autoSteps && busy && !/^Done|dropped/i.test(text));
+    // While a test runs in Auction the live card is at the top and says the same, so the bar stays out of the way,
+    // except during the drive: then it's the End test drive button, always on screen (Jonathan, Dec 30: "I have to
+    // scroll past this to get to the end test drive button"). After ending by hand it offers Resume for 20 seconds.
+    const endBtn = M.autoSteps && driving, resumeBtn = M.autoSteps && !busy && resumeUntil > Date.now();
+    const sb = $('stageEnd'); if (sb) { show(sb, !!(endBtn || resumeBtn)); sb.textContent = endBtn ? 'End ' + M.driveName.toLowerCase() : 'Resume ' + M.driveName.toLowerCase(); }
+    const quiet = !!(M.autoSteps && busy && !endBtn && !/^Done|dropped/i.test(text));
     show(el, !quiet); document.body.classList.toggle('has-stage', !quiet);
   }
+  let driving = false, resumeUntil = 0, endedByHand = false;
   // What the bar says when nothing is running, from what's been done so far
   function stageNow() {
     if (M.autoSteps && current && picked() && !busy) setTimeout(watchSteps, 0);
@@ -1034,7 +1039,8 @@
     show(box, on); if (!on) return;
     const ev = M.checks.evaluate(current), ul = $('checksList'); ul.textContent = '';
     // Compact: what needs a look (or a question) first; the fine ones fold into "More checks"; details on tap
-    const tight = !!M.compact, lead = tight ? ev.items.filter((it) => it.ask || /problem|watch/.test(it.level) || it.big) : ev.items;
+    // Auction: only what needs a look or an answer leads; fine and info-only lines fold away (Jonathan, Dec 30: "What's the point of this displaying?")
+    const tight = !!M.compact, lead = tight ? ev.items.filter((it) => it.ask || /problem|watch/.test(it.level) || (it.big && !(M.quietDrive && /good|info/.test(it.level)))) : ev.items;
     const rest = tight ? ev.items.filter((it) => !lead.includes(it)) : [];
     let restUl = null;
     if (rest.length) {
@@ -1133,9 +1139,7 @@
       if (atStop) { a.atStop = true; a.findings = a.findings.map((f) => f.level === 'problem' ? Object.assign({}, f, { level: 'watch', detail: (f.detail ? f.detail + ' ' : '') + 'Taken at a stop during the drive, maybe in gear; recheck in park.' }) : f);
         if (a.overall === 'problem') a.overall = 'watch'; }
       current.idle = r; current.idleAssessment = a;
-      renderVerdict($('idleVerdict'), a.overall, a.stats ? 'Average idle ' + a.stats.mean + ' RPM over ' + a.stats.samples + ' readings' : '');
-      renderFindings($('idleFindings'), a.findings); foldCount('idleMore', 'What the idle found', a.findings.length + (a.findings.length === 1 ? ' item' : ' items'));
-      show($('idleResult'));
+      showIdle(a);
       if (M.compact) { show($('idleLive'), false); $('crankMore').open = false; }   // compact: just the result once it's done
       after();
     } catch (e) {
@@ -1160,6 +1164,11 @@
     cc.classList.toggle('testing', !!card); cc.classList.remove('codesopen');
     if (current && M.codesOnTop) renderCodeBox();
     if (card) window.scrollTo(0, 0);
+  }
+  function showIdle(a) {
+    renderVerdict($('idleVerdict'), a.overall, a.stats ? 'Average idle ' + a.stats.mean + ' RPM over ' + a.stats.samples + ' readings' : '');
+    renderFindings($('idleFindings'), a.findings); foldCount('idleMore', 'What the idle found', a.findings.length + (a.findings.length === 1 ? ' item' : ' items'));
+    show($('idleResult'));
   }
   function drawSpark(pts) {
     const c = $('spark'), g = c.getContext('2d');
@@ -1236,8 +1245,8 @@
     // Hard pull: from under hardFromMph to hardToMph within hardSecs. lowAt starts from the watcher's last slow reading:
     // before Dec 30 it started at 0, so the launch that started the drive (already past 8 mph on the first reading)
     // never counted, which is why the Dec 30 drive to 65 mph didn't finish by itself.
-    let lowAt = (opts && opts.lowAt) || 0, armed = true, recheck = false, enough = null, pullAt = 0, idleAt = 0, idleNext = false;   // hard pull: from under hardFromMph to hardToMph within hardSecs
-    busy = true; setPill(); show($('driveBtn'), false); show($('driveLive')); show($('driveResult'), false); liveTop($('driveCard'));
+    let lowAt = (opts && opts.lowAt) || 0, armed = true, recheck = false, enough = null, pullAt = 0, idleAt = 0, idleNext = false, coolF = null;   // hard pull: from under hardFromMph to hardToMph within hardSecs
+    busy = true; driving = true; endedByHand = false; resumeUntil = 0; setPill(); show($('driveBtn'), false); show($('driveLive')); show($('driveResult'), false); liveTop($('driveCard'));
     let wake = null; try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
     if (current.demo) { OBD.DEMO_TRUCK.demoRunning = true; OBD.DEMO_TRUCK.driveAt = Date.now(); }
     driveAbort = new AbortController();
@@ -1274,7 +1283,8 @@
           if (smp.rpm != null && smp.rpm < 200 && !(smp.mph >= 1)) { offAt = offAt || smp.t; if (smp.t - offAt > 4000 && driveAbort) driveAbort.abort(); } else offAt = 0;   // engine off
           // Idle test not done yet and it's sitting at a stop, engine idling: pause the drive and run it (Dec 30: "Should
           // it recognize I'm idle and run the idle test?"). The drive keeps what it has and carries on when it rolls.
-          if (M.holdCall && !rec.idleAssessment && smp.mph < 1 && smp.rpm > 400 && smp.rpm < 1100) { idleAt = idleAt || smp.t; if (smp.t - idleAt > 4000 && driveAbort && !enough) { idleNext = true; driveAbort.abort(); } } else idleAt = 0;
+          if (smp.coolantF != null) coolF = smp.coolantF;
+          if (M.holdCall && !rec.idleAssessment && smp.mph < 1 && smp.rpm > 400 && smp.rpm < (coolF != null && coolF < 160 ? 1300 : 1000)) { idleAt = idleAt || smp.t; if (smp.t - idleAt > 4000 && driveAbort && !enough) { idleNext = true; driveAbort.abort(); } } else idleAt = 0;
         }
         if (M.holdCall && smp.mph != null) {
           if (smp.mph < M.hardFromMph) { lowAt = smp.t; armed = true; }
@@ -1316,7 +1326,8 @@
       err($('scanErr'), !transport ? 'The scanner dropped during the ' + M.driveName.toLowerCase() + '. What it recorded is kept.' : M.driveName + ' stopped: ' + ((e && e.message) || 'unknown error'));
     } finally {
       if (wake) try { wake.release(); } catch (e) {}
-      busy = false; setPill(); show($('driveLive'), false); show($('driveBtn')); $('driveBtn').textContent = 'Record another ' + M.driveName.toLowerCase(); liveTop(null); if (!idleNext) stageNow();
+      busy = false; driving = false; if (endedByHand) { resumeUntil = Date.now() + 20000; setTimeout(() => { if (!busy) stageNow(); }, 20500); }
+      setPill(); show($('driveLive'), false); show($('driveBtn')); $('driveBtn').textContent = 'Record another ' + M.driveName.toLowerCase(); liveTop(null); if (!idleNext) stageNow();
       if (finished && current === rec) doneSignal(rec);
       if (idleNext && current === rec && elm) { connLog('Stopped and idling mid-drive: running the idle test'); setTimeout(() => runIdle(idleSecs(), { atStop: true }), 0); }
     }
@@ -1504,7 +1515,8 @@
     $('callCard').className = 'card callcard ' + c.level;
     const w = $('callWord'); w.className = 'word ' + c.level; w.textContent = c.word;
     // The banner says why in a word or two ("Caution: turbo"), from the top reason (Jonathan, Dec 30)
-    if ($('callReason')) { const top = c.held ? null : [...c.flags].sort((a, b) => (a.sev === 'hard' ? 0 : 1) - (b.sev === 'hard' ? 0 : 1))[0];
+    if ($('callReason')) { const hasCode = (f) => /\b[PCBU][0-9A-F]{4}\b/.test(f.title + ' ' + f.detail) ? 0 : 1;
+      const top = c.held ? null : [...c.flags].sort((a, b) => ((a.sev === 'hard' ? 0 : 2) + hasCode(a)) - ((b.sev === 'hard' ? 0 : 2) + hasCode(b)))[0];
       const code = top && ((top.title + ' ' + top.detail).match(/\b[PCBU][0-9A-F]{4}\b/) || [])[0];
       const why1 = top ? (code && causeOf(code)) || top.title.replace(/[.:(].*$/, '').replace(/\s+(P|C|B|U)[0-9A-F]{4}.*$/, '').trim() : '';
       $('callReason').textContent = M.codesOnTop && why1 ? why1.toLowerCase() : ''; }
@@ -1613,6 +1625,8 @@
     current = rec; M = modeOf(rec); match = null; pickOpen = false; lastDrive = null;
     applyListed(rec);
     applyMode(); renderVehicle(); renderScan(); prepIdle(); renderEstimate(); renderChecks(); stageNow(); showPhoto(rec);
+    if (rec.idleAssessment) showIdle(rec.idleAssessment);
+    if (rec.driveAssessment && M.quietDrive) quietDrive(rec, rec.driveAssessment);
     $('notes').value = rec.notes || ''; $('salePrice').value = rec.salePrice || ''; $('payoff').value = rec.payoff || '';
     if (isBid()) { renderBid(); renderCall(); }
     if (isMonday() && !rec.sent) lookupMatch();
@@ -2167,7 +2181,10 @@
   $('compareBtn').onclick = () => { comparing = !comparing; pickedForCompare = []; $('compareBtn').textContent = comparing ? 'Cancel compare' : 'Compare 2'; renderHist(); };
   $('crankBtn').onclick = runCrank;
   $('driveBtn').onclick = startDrive;
-  $('driveEnd').onclick = () => { if (driveAbort) driveAbort.abort(); };
+  $('driveEnd').onclick = () => { if (driveAbort) { endedByHand = true; driveAbort.abort(); } };
+  $('stageEnd').onclick = (ev) => { ev.stopPropagation();
+    if (driving) { if (driveAbort) { endedByHand = true; driveAbort.abort(); } }
+    else if (resumeUntil > Date.now() && current) { resumeUntil = 0; startDrive({ auto: true }); } };
   $('estAdd').onclick = addLine;
   $('shareBtn').onclick = () => share(current);
   $('custBtn').onclick = () => share(current, { customer: true });

@@ -819,7 +819,7 @@
   /* ---------- Test drive recorder ---------- */
   /* Several PIDs in one request ("010D0C04"): CAN trucks answer them all in one reply, which roughly
      halves the trips to a slow Bluetooth adapter. Lengths say where each PID's data ends in the reply. */
-  const PID_LEN = { 0x04: 1, 0x05: 1, 0x06: 1, 0x07: 1, 0x08: 1, 0x09: 1, 0x0c: 2, 0x0d: 1, 0x0e: 1, 0x11: 1, 0xa4: 4 };
+  const PID_LEN = { 0x0b: 1, 0x0f: 1, 0x10: 2, 0x33: 1, 0x04: 1, 0x05: 1, 0x06: 1, 0x07: 1, 0x08: 1, 0x09: 1, 0x0c: 2, 0x0d: 1, 0x0e: 1, 0x11: 1, 0xa4: 4 };
   function parseMulti(msgs, pids) {
     const out = {};
     for (const m of msgs) {
