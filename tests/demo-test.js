@@ -170,7 +170,10 @@ async function runMode(browser, base, mode) {
   }
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, mode + '.png'), fullPage: true });
   if (mode === 'auction' || mode === 'trade') {
+    // Measured as he sees it: the Price and notes section closed (Auction; other modes show it open)
+    await page.evaluate(() => { const d = document.getElementById('priceFold'); if (d && !d.classList.contains('nofold')) d.open = false; });
     const h = await page.evaluate(() => document.documentElement.scrollHeight);
+    await page.evaluate(() => { const d = document.getElementById('priceFold'); if (d) d.open = true; });
     ok(true, 'page length after the drive: ' + h + ' px (' + (h / 900).toFixed(1) + ' phone screens)');
     const parts = await page.evaluate(() => [...document.querySelectorAll('header, main > section')].filter((e) => e.offsetHeight).map((e) => (e.id || e.tagName) + ' ' + e.offsetHeight).join(', '));
     console.log('       parts: ' + parts);
