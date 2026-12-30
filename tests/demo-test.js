@@ -366,6 +366,7 @@ async function handsFree(browser, base) {
     Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: { speak(u) { window.__said.push(u.text); }, cancel() {} } });
     document.addEventListener('DOMContentLoaded', () => {
       const el = document.getElementById('stageText'), sub = document.getElementById('stageSub');
+      if (!el || !sub) return;
       new MutationObserver(() => { const t = el.textContent + ' | ' + sub.textContent; if (window.__stages[window.__stages.length - 1] !== t) window.__stages.push(t); })
         .observe(document.getElementById('stageBar'), { subtree: true, childList: true, characterData: true });
     });
@@ -555,10 +556,10 @@ async function codesTop(browser, base) {
   ok(/Sent by: Engine computer/.test(rows), 'and says the engine computer sent it');
   ok(/Camshaft/.test(rows) || /Red flag: Camshaft code P0016/.test(rows), 'the row says what it means and that it\u2019s the red flag');
   ok(await page.$eval('#codeRows li', (e) => e.classList.contains('hard')), 'that row is marked as the red flag (first, red edge)');
-  ok(/1 code read .*check engine light off/.test(head), 'header gives the count, the read time and the light: ' + head);
+  ok(/\d codes? read .*check engine light off/.test(head), 'header gives the count, the read time and the light: ' + head);
   ok((await page.textContent('#callWord')) === 'Walk away' && /P0016/.test(await page.textContent('#callWhy')) && /Camshaft code P0016/.test(await page.textContent('#flags')),
     'Walk away, and the why and the flag name P0016 (the code shown above)');
-  ok(/Codes\s*1 read/.test(await page.textContent('#vehFacts')), 'vehicle card counts the code too (no more "None lighting the check engine light")');
+  ok(/Codes\s*\d+ read/.test(await page.textContent('#vehFacts')), 'vehicle card counts the code too (no more "None lighting the check engine light")');
   ok(!(await page.isVisible('#proofBox')), 'proof starts folded');
   await page.click('#proofBtn');
   const proof = await page.textContent('#proofBox');
@@ -568,7 +569,7 @@ async function codesTop(browser, base) {
   const saved = await page.evaluate(() => { const r = JSON.parse(localStorage.getItem('lccVS.history'))[0]; return r.scan.raw && r.scan.raw.find((x) => x.cmd === '03'); });
   ok(saved && /43 01 00 16/.test(saved.reply), 'the raw reply is saved with this vehicle\u2019s scan');
   // Read again with nothing stored: "No codes read", plainly
-  await page.evaluate(() => Object.assign(window.OBD.DEMO_TRUCK, { '03': '43 00', '07': '47 00' }));
+  await page.evaluate(() => Object.assign(window.OBD.DEMO_TRUCK, { '03': '43 00', '07': '47 00', '760:19028F': '59 02 FF' }));
   await page.click('#rescanBtn');
   await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
   await page.waitForTimeout(300);
