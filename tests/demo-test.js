@@ -131,12 +131,19 @@ async function runMode(browser, base, mode) {
   if (mode !== 'codes') {
   await page.click('#driveBtn');
   if (mode === 'auction') {
-    // Auction: a hard pull to 40+ mph, then it keeps rolling at 55: it waits for one steady cruise stretch (misfire
-    // counters before and after), then finishes by itself
-    await page.waitForFunction(() => document.getElementById('driveLive').classList.contains('hidden') && !document.getElementById('driveResult').classList.contains('hidden'), null, { timeout: 90000 });
+    // Auction: a hard pull to 40+ mph, then it keeps rolling at 55. The call shows and "Test drive done." is said,
+    // but the drive keeps going (misfire watch) until End; each 15 s reading is logged with speed and RPM
+    await page.waitForFunction(() => /still watching for misfires/.test(document.querySelector('#stageSub').textContent), null, { timeout: 90000 }).catch(() => {});
+    ok(/still watching for misfires/.test(await page.textContent('#stageSub')) && await page.isVisible('#driveLive') && (await page.textContent('#callWord')) !== 'Not yet', 'after the pull: call shows, drive keeps going: ' + await page.textContent('#stageSub') + ' \u00b7 ' + await page.textContent('#callWord'));
+    ok(await page.$eval('#callCard', (e) => !(e.previousElementSibling && e.previousElementSibling.id === 'driveCard')), 'the call is back on top while the misfire watch runs');
+    await page.waitForFunction(() => (document.querySelector('#connLog').textContent.match(/Misfire check: .*cyl 3 \+/g) || []).length >= 2, null, { timeout: 60000 }).catch(() => {});
+    const ml = await page.textContent('#connLog');
+    ok((ml.match(/Misfire check: \d+ s at [\d-]+ mph, \d+ RPM, cyl 3 \+\d+/g) || []).length >= 2, 'misfire counters read again and again while it drives, with speed and RPM: ' + (ml.match(/Misfire check:[^\n]*/g) || []).slice(0, 3).join(' / '));
+    ok(/Misfire while driving, cylinder 3/.test(await page.textContent('#callCard')), 'the misfire it finds shows on the call while still driving');
+    await page.$eval('#stageEnd', (e) => e.click());
+    await page.waitForFunction(() => document.getElementById('driveLive').classList.contains('hidden') && !document.getElementById('driveResult').classList.contains('hidden'), null, { timeout: 30000 });
     const dr = (await page.textContent('#driveVerdict')) + ' ' + (await page.textContent('#driveFindings'));
-    ok(/cylinder 3 at cruise: likely coil or plug/.test(dr), 'cruise misfire check: the demo truck\u2019s cylinder 3 rises at a steady 55 mph and is named: ' + dr.replace(/\s+/g, ' ').slice(0, 120));
-    ok(/Cruise misfire check: \d+ s at \d+ mph, cyl 3 \+\d+/.test(await page.textContent('#connLog')), 'the counters before and after the stretch are logged');
+    ok(/cylinder 3 while driving: likely coil or plug/.test(dr) && /times/.test(dr), 'End: the drive result names cylinder 3 and how many times: ' + dr.replace(/\s+/g, ' ').slice(0, 140));
   } else {
     await page.waitForTimeout(14000);
     await page.click('#driveEnd');
