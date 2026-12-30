@@ -420,7 +420,7 @@ async function handsFree(browser, base) {
   await page.click('#driveBtn'); await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = Date.now(); });
   await page.waitForFunction(() => !document.getElementById('stageEnd').classList.contains('hidden') && /End/.test(document.getElementById('stageEnd').textContent), null, { timeout: 15000 }).catch(() => {});
   await page.waitForTimeout(3000);
-  await page.click('#stageEnd');
+  await page.$eval('#stageEnd', (e) => e.click());
   await page.waitForTimeout(6000);
   ok(!(await page.isVisible('#driveLive')) && /Resume/.test(await page.textContent('#stageEnd')), 'End test drive while still moving: it stays ended, and Resume is offered for a stray tap');
   await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = 0; });
