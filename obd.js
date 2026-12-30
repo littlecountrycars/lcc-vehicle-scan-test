@@ -457,7 +457,7 @@
   async function runScan(elm, progress = () => {}) {
     const r = { at: new Date().toISOString(), adapter: elm.t.name, protocol: elm.protocol, errors: [], raw: [] };
     // The light and code reads keep the vehicle's raw reply and the time, as proof of what it sent (Jonathan, Dec 30)
-    const PROOF = { '0101': 1, '03': 1, '07': 1, '0A': 1 };
+    const PROOF = { '0101': 1, '03': 1, '07': 1, '0A': 1, '0130': 1, '0131': 1, '014E': 1 };   // light, codes, and when they were last cleared
     const q = async (cmd, t) => {
       try { const lines = await elm.send(cmd, t); if (PROOF[cmd]) r.raw.push({ cmd, at: new Date().toISOString(), reply: lines.join(' | ') }); return parseMessages(lines, elm.isCan); }
       catch (e) { r.errors.push(cmd + ': ' + e.message); if (PROOF[cmd]) r.raw.push({ cmd, at: new Date().toISOString(), reply: '', error: e.message }); return []; }
