@@ -139,6 +139,8 @@
       if (this.dropped === 'silent') return;
       if (this.dropped) throw new Error(this.dropped === 'serial' ? 'The device has been lost.' : 'GATT Server is disconnected');
       const cmd = s.trim().toUpperCase().replace(/\s+/g, '');
+      if (cmd === 'ATH1') this.heads = true;
+      if (cmd === 'ATH0') this.heads = false;
       if (cmd.startsWith('ATSH')) this.hdr = cmd.slice(4);
       if (cmd === 'ATSP0' || cmd === 'ATSH7DF') this.hdr = null;
       // Clear codes (mode 04, test copy): the demo truck answers 44, then reads back with no codes and self-tests reset
@@ -157,6 +159,11 @@
         if (parts.length) ans = '41 ' + parts.join(' ');
       }
       if (ans === undefined) ans = cmd.startsWith('AT') ? 'OK' : 'NO DATA';
+      // Headers on (the Auction "which computer sent it" read): the engine computer's address 7E8 and the length byte in front
+      if (this.heads && !this.hdr && /^(03|07|0A)$/.test(cmd)) {
+        if (this.script['H:' + cmd] !== undefined) ans = this.script['H:' + cmd];
+        else if (typeof ans === 'string' && /^4[37A]/.test(ans)) { const b = ans.trim().split(/\s+/); if (b.length <= 7) ans = '7E8 0' + b.length + ' ' + b.join(' '); }
+      }
       await sleep(cmd === '0100' ? 700 : 60);
       this._cb(ans + '\r\r>');
     }
@@ -448,8 +455,13 @@
   /* ---------- Full check-in scan ---------- */
 
   async function runScan(elm, progress = () => {}) {
-    const r = { at: new Date().toISOString(), adapter: elm.t.name, protocol: elm.protocol, errors: [] };
-    const q = async (cmd, t) => { try { return parseMessages(await elm.send(cmd, t), elm.isCan); } catch (e) { r.errors.push(cmd + ': ' + e.message); return []; } };
+    const r = { at: new Date().toISOString(), adapter: elm.t.name, protocol: elm.protocol, errors: [], raw: [] };
+    // The light and code reads keep the vehicle's raw reply and the time, as proof of what it sent (Jonathan, Dec 30)
+    const PROOF = { '0101': 1, '03': 1, '07': 1, '0A': 1 };
+    const q = async (cmd, t) => {
+      try { const lines = await elm.send(cmd, t); if (PROOF[cmd]) r.raw.push({ cmd, at: new Date().toISOString(), reply: lines.join(' | ') }); return parseMessages(lines, elm.isCan); }
+      catch (e) { r.errors.push(cmd + ': ' + e.message); if (PROOF[cmd]) r.raw.push({ cmd, at: new Date().toISOString(), reply: '', error: e.message }); return []; }
+    };
 
     progress('Checking what this truck reports');
     const sup = new Set();
@@ -746,6 +758,7 @@
           await elm.send('ATCRA' + rx.toString(16).toUpperCase(), 2000);
           await elm.send('ATFCSH' + tx.toString(16).toUpperCase(), 2000);
           const lines = await elm.send('19028F', 4000);
+          mod.raw = lines.join(' | '); mod.at = new Date().toISOString();
           const msgs = parseMessages(lines, true);
           const m = msgs.find((b) => b[0] === 0x59 && b[1] === 0x02);
           if (m) {
@@ -874,9 +887,52 @@
     const stored = parseDtcs(await q('03'), 0x43, elm.isCan), pending = parseDtcs(await q('07'), 0x47, elm.isCan), permanent = parseDtcs(await q('0A'), 0x4a, elm.isCan);
     return { ok, reply, status, stored, pending, permanent };
   }
+  /* Which computer sent each engine code (Auction, Jonathan Dec 30: "i want visual proof"). The normal read has headers off,
+     so it can't tell the engine computer from the transmission computer. This reads 03/07/0A once more with headers on and
+     groups the reply by sender. CAN trucks only (11-bit 7E8-7EF, 29-bit 18DAF1xx); anything it can't place stays unknown.
+     Untested on a real truck yet. Headers always go back off. */
+  const ECU_NAME = { '7E8': 'Engine computer', '7E9': 'Transmission computer', '10': 'Engine computer', '18': 'Transmission computer' };
+  function framesByEcu(lines, protocol) {
+    const long = /^[79]$/.test(protocol || ''), hl = long ? 8 : 3, by = {};
+    for (const line of lines) {
+      const h = String(line).toUpperCase().replace(/\s/g, '');
+      if (!/^[0-9A-F]+$/.test(h) || h.length < hl + 4) continue;
+      const id = h.slice(0, hl);
+      if (long ? !/^18DAF1[0-9A-F]{2}$/.test(id) : !/^7E[8-F]$/.test(id)) continue;
+      const b = hexBytes(h.slice(hl)), t = b[0] >> 4, e = by[id] = by[id] || { data: [], want: 0 };
+      if (t === 0) { e.want = b[0] & 15; e.data = b.slice(1, 1 + e.want); }
+      else if (t === 1) { e.want = ((b[0] & 15) << 8) | b[1]; e.data = b.slice(2); }
+      else if (t === 2) e.data.push(...b.slice(1));
+    }
+    const out = {};
+    for (const id in by) { const d = by[id].data; if (by[id].want) d.length = Math.min(d.length, by[id].want); out[id] = d; }
+    return out;
+  }
+  function ecuName(id) { return ECU_NAME[id] || ECU_NAME[id.slice(-2)] || 'Computer at address ' + id; }
+  async function whoSent(elm) {
+    const out = { codes: {}, raw: [] };
+    if (!elm.isCan || !elm.protocol) return out;
+    try {
+      await elm.send('ATH1', 2000);
+      for (const [cmd, sid, status] of [['03', 0x43, 'stored'], ['07', 0x47, 'pending'], ['0A', 0x4a, 'permanent']]) {
+        let lines = [];
+        try { lines = await elm.send(cmd, 8000); out.raw.push({ cmd, at: new Date().toISOString(), reply: lines.join(' | '), headers: true }); }
+        catch (e) { out.raw.push({ cmd, at: new Date().toISOString(), reply: '', error: e.message, headers: true }); continue; }
+        const by = framesByEcu(lines, elm.protocol);
+        for (const id in by) for (const c of parseDtcs([by[id]], sid, true)) {
+          const k = c + ':' + status; (out.codes[k] = out.codes[k] || []).includes(ecuName(id)) || out.codes[k].push(ecuName(id));
+        }
+      }
+    } finally { try { await elm.send('ATH0', 2000); } catch (e) {} }
+    return out;
+  }
   async function afterDrive(elm) {
-    const q = async (cmd) => { try { return parseMessages(await elm.send(cmd, 8000), elm.isCan); } catch (e) { return []; } };
-    return { stored: parseDtcs(await q('03'), 0x43, elm.isCan), pending: parseDtcs(await q('07'), 0x47, elm.isCan) };
+    const raw = [];
+    const q = async (cmd) => {
+      try { const lines = await elm.send(cmd, 8000); raw.push({ cmd, at: new Date().toISOString(), reply: lines.join(' | ') }); return parseMessages(lines, elm.isCan); }
+      catch (e) { raw.push({ cmd, at: new Date().toISOString(), reply: '', error: e.message }); return []; }
+    };
+    return { stored: parseDtcs(await q('03'), 0x43, elm.isCan), pending: parseDtcs(await q('07'), 0x47, elm.isCan), raw };
   }
   // opts.lane: a short auction-lane drive (about 300 m, up to 35-45 mph) instead of a full road test
   function assessDrive(r, before, after, opts) {
@@ -1202,7 +1258,7 @@
   const stockFromVin = (vin) => (vin && vin.length >= 6 ? vin.slice(-6).toUpperCase() : null);
   const OBD = { SerialTransport, BleTransport, DemoTransport, DEMO_TRUCK, Elm, runScan, assess, describeCode, codeSeverity,
     idleCheck, assessIdle, liveSpeedRpm, parseMode06, readMisfires, parseMulti, decodeGear, stockFromVin, fixFor, partLinks, crankTest, assessCrank, TIER_WORD,
-    freezeFrame, describeFreeze, moduleScan, assessModules, moduleFix, makeFamily, driveLog, afterDrive, clearCodes, assessDrive,
+    freezeFrame, describeFreeze, moduleScan, assessModules, moduleFix, makeFamily, driveLog, afterDrive, whoSent, framesByEcu, clearCodes, assessDrive,
     parseMessages, parseDtcs, parseVin, parseMonitors, parseSupport, vinCheckOk, decodeDtc, cleanLines };
   if (typeof module !== 'undefined' && module.exports) module.exports = OBD; else root.OBD = OBD;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -67,8 +67,8 @@ async function runMode(browser, base, mode) {
   if (mode === 'auction' || mode === 'trade') {
     const fnd = await page.textContent('#findings');
     if (mode === 'auction') {
-      const lines = await page.textContent('#codeLines');
-      ok(await page.isVisible('#codeLines') && /P0303/.test(lines) && /P0420/.test(lines) && /\$/.test(lines), 'Auction: codes in view, one line each with a rough cost: ' + lines.replace(/\s+/g, ' ').slice(0, 90));
+      const lines = await page.textContent('#codeRows');
+      ok(await page.isVisible('#codeRows') && /P0303/.test(lines) && /P0420/.test(lines) && /\$/.test(lines), 'Auction: codes in view at the top, one row each with a rough cost: ' + lines.replace(/\s+/g, ' ').slice(0, 90));
       ok(!(await page.$$eval('#codeLines a, #findings a', (l) => l.length)), 'Auction: no parts-store links');
       ok(await page.isVisible('#callCodes') && !(await page.isVisible('#verdict')), 'Auction: codes sit in the call card as this truck\u2019s; no second verdict box below');
       ok((await page.textContent('#callWord')) !== 'Bid', 'Auction: no Bid before a hard pull (a sure problem can still show): ' + await page.textContent('#callWord') + ', ' + await page.textContent('#callWhy'));
@@ -235,7 +235,7 @@ async function buyingRules(browser, base, mode) {
   if (mode === 'auction') {
     ok(word === 'Walk away' && /Camshaft code/.test(await page.textContent('#callWhy')), 'cam code P0016 gives Walk away, and says why: ' + word);
     ok(await page.$$eval('#flags li.hard', (l) => l.some((x) => /Camshaft code/.test(x.textContent))), 'camshaft code is a hard red flag');
-    ok(/Camshaft code\. We don.t buy these\./.test(flags), 'red flag reads "Camshaft code. We don\'t buy these."');
+    ok(/Camshaft code P0016\. We don.t buy these\./.test(flags), 'red flag names the code: "Camshaft code P0016. We don\'t buy these."');
     ok(/SuperCab\s*\u2212 \$1,500/.test(math), 'SuperCab line in the max bid math: ' + math.replace(/\s+/g, ' '));
     const bid = await page.evaluate(() => { const r = JSON.parse(localStorage.getItem('lccVS.history'))[0]; return r.call && r.call.bid; });
     ok(/Minimum profit\s*\u2212 \$2,500/.test(math), 'still takes the $2,500 minimum profit too' + (bid != null ? ' (max bid ' + bid + ')' : ''));
@@ -514,6 +514,54 @@ async function testCopy(browser, base) {
   await ctx.close();
 }
 
+// Codes at the top, with proof (Jonathan, Dec 30, at the sale: "it told me it saw camshaft codes, but i want visual
+// proof"). The case behind it: a camshaft code stored with the check engine light off. The Walk away rule saw it, but
+// the code list only showed codes lighting the light, so the screen said Walk away with no camshaft code in view.
+async function codesTop(browser, base) {
+  console.log('\ncodes at the top: P0016 stored, check engine light off');
+  const ctx = await browser.newContext({ viewport: { width: 412, height: 900 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  await page.route('https://api.monday.com/**', (r) => r.abort());
+  await page.route(/api\.nhtsa\.gov|fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    const wait = setInterval(() => { if (!window.OBD) return; clearInterval(wait); Object.assign(window.OBD.DEMO_TRUCK, { '0101': '41 01 01 07 E5 65', '03': '43 01 00 16', '07': '47 00', '0A': '4A 00' }); }, 5);
+  });
+  await page.goto(base + '?mode=auction');
+  await page.waitForSelector('#splash', { state: 'detached', timeout: 6000 });
+  await page.click('#demoBtn');
+  await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
+  await page.waitForTimeout(300);
+  ok(await page.$eval('#callCard', (e) => e.firstElementChild.id === 'callCodes') && await page.isVisible('#callCodes'), 'codes are the first thing in the call card, above the call');
+  const rows = await page.textContent('#codeRows'), head = await page.textContent('#callCodesHead');
+  ok(/P0016/.test(rows) && /Stored, light off/.test(rows), 'P0016 shows as stored, light off: ' + rows.replace(/\s+/g, ' ').slice(0, 160));
+  ok(/Sent by: Engine computer/.test(rows), 'and says the engine computer sent it');
+  ok(/Camshaft/.test(rows) || /Red flag: Camshaft code P0016/.test(rows), 'the row says what it means and that it\u2019s the red flag');
+  ok(await page.$eval('#codeRows li', (e) => e.classList.contains('hard')), 'that row is marked as the red flag (first, red edge)');
+  ok(/1 code read .*check engine light off/.test(head), 'header gives the count, the read time and the light: ' + head);
+  ok((await page.textContent('#callWord')) === 'Walk away' && /P0016/.test(await page.textContent('#callWhy')) && /Camshaft code P0016/.test(await page.textContent('#flags')),
+    'Walk away, and the why and the flag name P0016 (the code shown above)');
+  ok(/Codes\s*1 read/.test(await page.textContent('#vehFacts')), 'vehicle card counts the code too (no more "None lighting the check engine light")');
+  ok(!(await page.isVisible('#proofBox')), 'proof starts folded');
+  await page.click('#proofBtn');
+  const proof = await page.textContent('#proofBox');
+  ok(await page.isVisible('#proofBox') && /Stored codes \(03\)/.test(proof) && /43 01 00 16/.test(proof) && /\d:\d\d:\d\d/.test(proof),
+    'one tap shows the truck\u2019s raw reply and the time it came in: ' + proof.replace(/\s+/g, ' ').slice(0, 140));
+  ok(/sender\u2019s address/.test(proof) && /7E8/.test(proof), 'and the read with the sender\u2019s address (7E8, the engine computer)');
+  const saved = await page.evaluate(() => { const r = JSON.parse(localStorage.getItem('lccVS.history'))[0]; return r.scan.raw && r.scan.raw.find((x) => x.cmd === '03'); });
+  ok(saved && /43 01 00 16/.test(saved.reply), 'the raw reply is saved with this vehicle\u2019s scan');
+  // Read again with nothing stored: "No codes read", plainly
+  await page.evaluate(() => Object.assign(window.OBD.DEMO_TRUCK, { '03': '43 00', '07': '47 00' }));
+  await page.click('#rescanBtn');
+  await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
+  await page.waitForTimeout(300);
+  ok(/No codes read/.test(await page.textContent('#callCodesNone')) && !(await page.isVisible('#codeRows')), 'no codes: says "No codes read": ' + await page.textContent('#callCodesNone'));
+  ok(!/Camshaft/.test(await page.textContent('#flags')), 'and no camshaft flag without a camshaft code');
+  ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
+  await ctx.close();
+}
+
 (async () => {
   await new Promise((r) => server.listen(0, r));
   const base = 'http://localhost:' + server.address().port + '/';
@@ -522,6 +570,7 @@ async function testCopy(browser, base) {
   failed += require('./vin-basics-test.js')();
   failed += await require('./scanner-drop-test.js')();
   failed += await require('./auction-list-test.js')();
+  failed += await require('./codes-proof-test.js')();
   const browser = await chromium.launch();
   try {
     await migration(browser, base);
@@ -529,7 +578,7 @@ async function testCopy(browser, base) {
     for (const m of (process.env.MODES || 'codes checkin auction trade').split(' ')) await runMode(browser, base, m);
     await buyingRules(browser, base, 'auction');
     await buyingRules(browser, base, 'trade');
-    if (!process.env.MODES || /auction/.test(process.env.MODES)) { await auctionList(browser, base); await laneTrouble(browser, base); await handsFree(browser, base); }
+    if (!process.env.MODES || /auction/.test(process.env.MODES)) { await codesTop(browser, base); await auctionList(browser, base); await laneTrouble(browser, base); await handsFree(browser, base); }
   } catch (e) { console.log('  FAIL ' + e.message); failed++; }
   await browser.close(); server.close();
   console.log(failed ? '\n' + failed + ' check(s) failed' : '\nAll checks passed');
