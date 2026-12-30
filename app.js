@@ -1544,9 +1544,19 @@
     const turboCodes = held && m.codesOnTop ? codeRows(rec).filter((r) => causeOf(r.code) === 'Turbo').map((r) => r.code) : [];
     if (turboCodes.length) { level = 'watch'; why = 'Turbo code ' + turboCodes.join(', ') + ' on this truck. ' + (rec.driveAssessment ? 'No hard pull from a stop to ' + m.hardToMph + '+ mph yet, so boost isn\u2019t checked.' : 'Needs a hard pull from a stop to ' + m.hardToMph + '+ mph to check boost.'); }
     else if (held) { level = 'wait'; why = 'Nothing serious yet. ' + (rec.driveAssessment ? 'Driven, but no hard pull from a stop to ' + m.hardToMph + '+ mph was recorded, so no call yet.' : 'Needs a hard pull from a stop to ' + m.hardToMph + '+ mph.'); }
+    // A code the truck still remembers after a clear (permanent, no longer stored) keeps it yellow, even after a good
+    // hard pull (Jonathan, Dec 30: "if the code is remembered and not fixed/cleared, it should stay yellow so i'm
+    // aware when bidding"). Red rules are unchanged; green only once the truck no longer remembers it.
+    let reason = null;
+    const kept = m.codesOnTop ? clearedInfo(rec).kept : [];
+    if (kept.length && !held && (level === 'good' || level === 'watch')) {
+      const b = rec.boost || {}, turboKept = kept.some((c) => causeOf(c) === 'Turbo');
+      const keptWhy = kept.map((c) => (causeOf(c) ? causeOf(c) + ' code ' : 'Code ') + c).join(', ') + ' cleared, not proven fixed.' + (turboKept && rec.hardRuns > 0 && b.read ? ' Boost on the hard pull: ' + b.peakPsi + ' psi.' : '');
+      if (level === 'good') { level = 'watch'; why = keptWhy; reason = (causeOf(kept[0]) || 'code') + ' code cleared'; } else why = keptWhy + ' ' + why;
+    }
     const checked = ['scan'];
     if (rec.idleAssessment) checked.push('idle'); if (rec.driveAssessment) checked.push(m.driveName.toLowerCase()); if (rec.crankAssessment) checked.push('battery');
-    return { level, word: level === 'wait' ? 'Not yet' : words[level], why: why.trim(), flags, mb, checked, driveDone: !!rec.driveAssessment, held, m, turbo: turboCodes.length > 0 };
+    return { level, word: level === 'wait' ? 'Not yet' : words[level], why: why.trim(), flags, mb, checked, driveDone: !!rec.driveAssessment, held, m, turbo: turboCodes.length > 0, reason };
   }
   function renderCall() {
     if (!current || !isBid()) return;
@@ -1555,7 +1565,7 @@
     const w = $('callWord'); w.className = 'word ' + c.level; w.textContent = c.word;
     // The banner says why in a word or two ("Caution: turbo"), from the top reason (Jonathan, Dec 30)
     if ($('callReason')) { const hasCode = (f) => /\b[PCBU][0-9A-F]{4}\b/.test(f.title + ' ' + f.detail) ? 0 : 1;
-      const top = c.held ? (c.turbo ? { title: 'Turbo', detail: '' } : null) : [...c.flags].sort((a, b) => ((a.sev === 'hard' ? 0 : 2) + hasCode(a)) - ((b.sev === 'hard' ? 0 : 2) + hasCode(b)))[0];
+      const top = c.reason ? { title: c.reason, detail: '' } : c.held ? (c.turbo ? { title: 'Turbo', detail: '' } : null) : [...c.flags].sort((a, b) => ((a.sev === 'hard' ? 0 : 2) + hasCode(a)) - ((b.sev === 'hard' ? 0 : 2) + hasCode(b)))[0];
       const code = top && ((top.title + ' ' + top.detail).match(/\b[PCBU][0-9A-F]{4}\b/) || [])[0];
       const why1 = top ? (code && causeOf(code)) || top.title.replace(/[.:(].*$/, '').replace(/\s+(P|C|B|U)[0-9A-F]{4}.*$/, '').trim() : '';
       $('callReason').textContent = M.codesOnTop && why1 ? why1.toLowerCase() : ''; }
@@ -2081,7 +2091,6 @@
       const grp = rec._group && rec._group.n > 1 ? ' \u00b7 ' + rec._group.n + ' scans' + (() => { const d = sinceLast(rec); return d && (d.added.length || d.gone.length) ? ' (' + [d.added.length ? 'new ' + d.added.join(' ') : '', d.gone.length ? 'gone ' + d.gone.join(' ') : ''].filter(Boolean).join(', ') + ')' : ''; })() : '';
       delete rec._group;
       const d0 = new Date(rec.at), when = d0.toDateString() === today ? d0.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d0.toLocaleDateString() + ' ' + d0.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-      if (rec.miles) label += ' \u00b7 ' + fmtMi(rec.miles);
       left.querySelector('span').textContent = (on ? '' : m.label + ' \u00b7 ') + label + ' \u00b7 ' + when + (rec.demo ? ' (demo)' : '') + grp + sent + pend;
       l.classList.toggle('sel', comparing && pickedForCompare.some((x) => x.id === rec.id));
       left.onclick = () => {

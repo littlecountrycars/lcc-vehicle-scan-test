@@ -133,7 +133,7 @@ async function runMode(browser, base, mode) {
   if (mode === 'auction') {
     // Auction: a hard pull to 40+ mph, then it keeps rolling at 55: it waits for one steady cruise stretch (misfire
     // counters before and after), then finishes by itself
-    await page.waitForSelector('#driveResult:not(.hidden)', { timeout: 80000 });
+    await page.waitForFunction(() => document.getElementById('driveLive').classList.contains('hidden') && !document.getElementById('driveResult').classList.contains('hidden'), null, { timeout: 90000 });
     const dr = (await page.textContent('#driveVerdict')) + ' ' + (await page.textContent('#driveFindings'));
     ok(/cylinder 3 at cruise: likely coil or plug/.test(dr), 'cruise misfire check: the demo truck\u2019s cylinder 3 rises at a steady 55 mph and is named: ' + dr.replace(/\s+/g, ' ').slice(0, 120));
     ok(/Cruise misfire check: \d+ s at \d+ mph, cyl 3 \+\d+/.test(await page.textContent('#connLog')), 'the counters before and after the stretch are logged');
