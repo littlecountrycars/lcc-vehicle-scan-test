@@ -190,19 +190,20 @@ ul.flags li { padding: 10px 12px; border-radius: 10px; font-size: 18px; font-wei
 ul.flags li.hard { border-left-color: var(--problem); } ul.flags li.soft { border-left-color: var(--lcc-orange); }
 ul.flags li span { display: block; font-size: 14px; font-weight: 400; color: var(--muted); }
 #callCodes { margin: 0 0 6px; padding: 0 0 6px; border-bottom: 1px solid var(--line); }
-ul.coderows { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
-ul.coderows li { padding: 6px 10px; border-radius: 10px; background: var(--surface); border-left: 6px solid var(--muted); font-size: 14px; cursor: pointer; }
+ul.coderows { list-style: none; margin: 6px 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+ul.coderows li { min-width: 0; padding: 6px 10px; border-radius: 10px; background: var(--surface); border-left: 6px solid var(--muted); font-size: 14px; cursor: pointer; overflow-wrap: anywhere; }
 ul.coderows li.hard { border-left-color: var(--problem); } ul.coderows li.soft, ul.coderows li.listed { border-left-color: var(--lcc-orange); }
 ul.coderows li.quiet { opacity: .85; }
-ul.coderows li .top { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+ul.coderows li .cline { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; min-width: 0; }
 ul.coderows li .code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 16px; font-weight: 700; white-space: nowrap; }
-ul.coderows li .st { font-weight: 700; white-space: nowrap; font-size: 13px; }
-ul.coderows li .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-ul.coderows li .cost { font-style: normal; font-weight: 700; color: var(--muted); white-space: nowrap; }
+ul.coderows li .st { font-weight: 700; font-size: 13px; min-width: 0; }
+ul.coderows li .cost { font-style: normal; font-weight: 700; color: var(--muted); white-space: nowrap; margin-left: auto; }
+ul.coderows li .what { display: block; color: var(--muted); font-size: 13px; line-height: 1.3; }
 ul.coderows li .who { display: none; color: var(--muted); font-size: 13px; margin-top: 2px; }
-ul.coderows li.open .what { white-space: normal; } ul.coderows li.open .top { flex-wrap: wrap; } ul.coderows li.open .who { display: block; }
+ul.coderows li.open .who { display: block; }
+#callCodes, #callCodes * { max-width: 100%; } #callCodes { min-width: 0; overflow-wrap: anywhere; }
 .clearline { margin: 3px 0 0; font-size: 13px; } .clearline.recent { color: var(--problem); font-weight: 700; }
-.codefoot { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; justify-content: space-between; margin-top: 4px; }
+.codefoot { display: flex; flex-wrap: wrap; min-width: 0; gap: 4px 10px; align-items: baseline; justify-content: space-between; margin-top: 4px; }
 .proof { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--surface); font-size: 12px; }
 .proof pre { margin: 2px 0 8px; white-space: pre-wrap; word-break: break-all; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
 .bidline { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 2px solid var(--fg); }
