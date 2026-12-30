@@ -636,7 +636,7 @@
     const what = { '03': 'stored', '07': 'pending', '0A': 'permanent' };
     const errs = (s.errors || []).map((e) => e.match(/^(03|07|0A):/)).filter(Boolean).map((m) => what[m[1]]);
     const d = sinceLast(rec), notes = [];
-    if (d) notes.push(sinceWords(d) + '.');
+    if (d && (d.added.length || d.gone.length)) notes.push(sinceWords(d) + '.');
     if (errs.length === 3 && !rows.length) notes.push('Code read failed for stored, pending and permanent codes. No codes here means it couldn\u2019t read them, not that there are none. Read the vehicle again.');
     else if (errs.length) notes.push('Couldn\u2019t read the ' + errs.join(' and ') + ' codes, so this list may be missing some.');
     else if (!rows.length) notes.push('No codes read. Stored, pending and permanent all came back empty.');
@@ -680,7 +680,7 @@
     const sentLine = engs.length && senders.length === 1 && senders[0] ? 'Sent by the ' + senders[0].toLowerCase() + '.' : '';
     show(ul, rows.length > 0);
     const unknown = rows.some((r) => r.engine && !r.computer);
-    $('codeWhoNote').textContent = unknown ? 'Which computer sent ' + (engs.length > 1 ? 'the engine codes' : 'this code') + ' wasn\u2019t recorded.' : sentLine;
+    $('codeWhoNote').textContent = '';   // who sent each code is in the row (tap it); one line less at the top
     show($('codeWhoNote'), !!$('codeWhoNote').textContent);
     // Proof: the truck's raw replies and when they came in, kept with this scan
     const box = $('proofBox'), raws = [];
@@ -1033,8 +1033,8 @@
     const running = current.scan && current.scan.engineRunning;
     if (current.driveAssessment) { const c = isBid() ? theCall(current) : null;
       const noIdle = M.autoSteps && !current.idleAssessment ? 'Idle not checked: stop and let it idle. ' : '';
-      if (c && c.held) stage('Done: not tested under load', 'wait', noIdle + 'No hard pull from a stop to ' + M.hardToMph + '+ mph was recorded, so no call yet.' + (current.handEnded ? '' : ' Rolling again picks it up.'));
-      else stage(c ? 'Done: ' + c.word : 'Done', c && c.level === 'good' ? 'ready' : 'wait', noIdle + (c ? c.why : '')); }
+      if (c && c.held) stage('Done: no hard pull yet', 'wait', noIdle.trim());
+      else stage(c ? 'Done: ' + c.word : 'Done', c && c.level === 'good' ? 'ready' : 'wait', M.codesOnTop ? noIdle.trim() : noIdle + (c ? c.why : '')); }
     else if (current.idleAssessment) stage('Ready for ' + M.driveName.toLowerCase(), 'ready', M.autoSteps ? 'Just drive: it starts recording when you roll.' : 'Tap Start ' + M.driveName.toLowerCase() + ' before you roll.');
     else if (current.crankAssessment || running) stage(M.autoSteps ? 'In park: idle check starts by itself' : 'Engine running: run the idle check', 'act', 'Foot off the gas, A/C off.');
     else stage(M.autoSteps ? 'Start the truck' : 'Key on, engine off', 'act', M.autoSteps ? 'The idle check starts by itself once it\u2019s running in park.' : 'Tap Start cranking test, then start the truck.');
@@ -1512,10 +1512,14 @@
     // early Bid misleads). A serious problem still shows at once.
     const held = !!(m.holdCall && level !== 'problem' && !(rec.hardRuns > 0));
     // Before the hard pull only what's sure shows (hard flags make it Walk away above); anything less waits for load
-    if (held) { level = 'wait'; why = 'Nothing serious yet. ' + (rec.driveAssessment ? 'Driven, but no hard pull from a stop to ' + m.hardToMph + '+ mph was recorded, so no call yet.' : 'Needs a hard pull from a stop to ' + m.hardToMph + '+ mph.'); }
+    // A turbo code on the truck (stored, pending or still remembered after a clear) shows as Caution until the hard
+    // pull: the pull is what checks boost (Jonathan, Dec 30: "green/yellow(caution)/red, then right underneath are the codes")
+    const turboCodes = held && m.codesOnTop ? codeRows(rec).filter((r) => causeOf(r.code) === 'Turbo').map((r) => r.code) : [];
+    if (turboCodes.length) { level = 'watch'; why = 'Turbo code ' + turboCodes.join(', ') + ' on this truck. ' + (rec.driveAssessment ? 'No hard pull from a stop to ' + m.hardToMph + '+ mph yet, so boost isn\u2019t checked.' : 'Needs a hard pull from a stop to ' + m.hardToMph + '+ mph to check boost.'); }
+    else if (held) { level = 'wait'; why = 'Nothing serious yet. ' + (rec.driveAssessment ? 'Driven, but no hard pull from a stop to ' + m.hardToMph + '+ mph was recorded, so no call yet.' : 'Needs a hard pull from a stop to ' + m.hardToMph + '+ mph.'); }
     const checked = ['scan'];
     if (rec.idleAssessment) checked.push('idle'); if (rec.driveAssessment) checked.push(m.driveName.toLowerCase()); if (rec.crankAssessment) checked.push('battery');
-    return { level, word: level === 'wait' ? 'Not yet' : words[level], why: why.trim(), flags, mb, checked, driveDone: !!rec.driveAssessment, held, m };
+    return { level, word: level === 'wait' ? 'Not yet' : words[level], why: why.trim(), flags, mb, checked, driveDone: !!rec.driveAssessment, held, m, turbo: turboCodes.length > 0 };
   }
   function renderCall() {
     if (!current || !isBid()) return;
@@ -1524,12 +1528,12 @@
     const w = $('callWord'); w.className = 'word ' + c.level; w.textContent = c.word;
     // The banner says why in a word or two ("Caution: turbo"), from the top reason (Jonathan, Dec 30)
     if ($('callReason')) { const hasCode = (f) => /\b[PCBU][0-9A-F]{4}\b/.test(f.title + ' ' + f.detail) ? 0 : 1;
-      const top = c.held ? null : [...c.flags].sort((a, b) => ((a.sev === 'hard' ? 0 : 2) + hasCode(a)) - ((b.sev === 'hard' ? 0 : 2) + hasCode(b)))[0];
+      const top = c.held ? (c.turbo ? { title: 'Turbo', detail: '' } : null) : [...c.flags].sort((a, b) => ((a.sev === 'hard' ? 0 : 2) + hasCode(a)) - ((b.sev === 'hard' ? 0 : 2) + hasCode(b)))[0];
       const code = top && ((top.title + ' ' + top.detail).match(/\b[PCBU][0-9A-F]{4}\b/) || [])[0];
       const why1 = top ? (code && causeOf(code)) || top.title.replace(/[.:(].*$/, '').replace(/\s+(P|C|B|U)[0-9A-F]{4}.*$/, '').trim() : '';
       $('callReason').textContent = M.codesOnTop && why1 ? why1.toLowerCase() : ''; }
     $('callWho').textContent = [current.decoded ? current.decoded.label : (current.vin || ''), current.stock ? M.stockShort + ' ' + current.stock : ''].filter(Boolean).join(' \u00b7 ');
-    $('callWhy').textContent = c.why + (c.held ? '' : ' Checked: ' + c.checked.join(', ') + (c.driveDone ? '.' : '. ' + M.driveName + ' not done yet.')) + (c.level === 'problem' && M.problemNote ? ' ' + M.problemNote : '');
+    $('callWhy').textContent = c.why + (c.held || M.codesOnTop ? '' : ' Checked: ' + c.checked.join(', ') + (c.driveDone ? '.' : '. ' + M.driveName + ' not done yet.')) + (c.level === 'problem' && M.problemNote ? ' ' + M.problemNote : '');
     const ul = $('flags'); ul.textContent = '';
     // Compact: the reasons as one line each (tap for the detail), hard ones first, three shown and a "more" for the rest
     const tight = !!M.compact, fl = c.held ? [] : tight ? [...c.flags].sort((a, b) => (a.sev === 'hard' ? 0 : 1) - (b.sev === 'hard' ? 0 : 1)) : c.flags;

@@ -183,14 +183,17 @@ body.compact #checksList li.showd .cd { display: block; }
 .callcard.good { border-color: var(--good); } .callcard.watch { border-color: var(--lcc-orange); } .callcard.problem { border-color: var(--problem); }
 .call { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .call .word { font-family: var(--font-head); font-size: 44px; line-height: 1; text-transform: uppercase; }
-.call .word.wait { color: var(--muted); font-size: 28px; } .call .reason { font-family: var(--font-head); font-size: 26px; text-transform: uppercase; } .call .reason:not(:empty)::before { content: ': '; }
-.call .word.good + .reason { color: var(--good); } .call .word.watch + .reason { color: var(--lcc-orange); } .call .word.problem + .reason { color: var(--problem); }
+.call .word.wait { color: var(--muted); font-size: 28px; } .call .reason { font-family: var(--font-head); font-size: 26px; text-transform: uppercase; } 
+.callhead .word.good + .reason { color: var(--good); } .callhead .word.watch + .reason { color: var(--lcc-orange); } .callhead .word.problem + .reason { color: var(--problem); }
 ul.coderows li .cause { font-weight: 700; font-size: 13px; color: var(--fg); white-space: nowrap; }
 #callCard.testing #codeRows, #callCard.testing #clearLine, #callCard.testing .codefoot, #callCard.testing #proofBox, #callCard.testing #callCodesNone { display: none; }
 #callCard.testing.codesopen #codeRows, #callCard.testing.codesopen #clearLine { display: revert; }
 #callCard.testing #callCodesHead { cursor: pointer; text-decoration: underline; text-decoration-color: var(--lcc-orange); } .callcard.wait { border-color: var(--line); }
 .call .word.good { color: var(--good); } .call .word.watch { color: var(--lcc-orange); } .call .word.problem { color: var(--problem); }
-.call .who { color: var(--muted); font-size: 14px; }
+.call .who { color: var(--muted); font-size: 14px; order: 3; flex-basis: 100%; }
+.call .callhead { order: 0; flex: 1 1 0; min-width: 0; } .call .calltools { order: 2; flex: none; } .call .callhead .word + .reason:not(:empty)::before { content: ': '; }
+@media (max-width: 440px) { .call .word { font-size: 34px; } .call .reason { font-size: 22px; } .call .word.wait { font-size: 26px; } }
+#proofBtn { font-size: 13px; padding: 2px 0; min-height: 0; border: 0; background: none; color: var(--muted); text-decoration: underline; cursor: pointer; }
 ul.flags { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
 ul.flags li { padding: 10px 12px; border-radius: 10px; font-size: 18px; font-weight: 700; border-left: 6px solid var(--muted); background: var(--surface); }
 ul.flags li.hard { border-left-color: var(--problem); } ul.flags li.soft { border-left-color: var(--lcc-orange); }
@@ -399,7 +402,7 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
   </section>
 
   <section id="callCard" class="card callcard hidden" aria-live="polite">
-    <div class="call"><span id="callWord" class="word"></span><span id="callReason" class="reason"></span><span id="callWho" class="who"></span>
+    <div class="call"><span class="callhead"><span id="callWord" class="word"></span><span id="callReason" class="reason"></span></span><span id="callWho" class="who"></span>
       <span class="calltools" data-modes="auction">
         <button id="photoBtn" class="iconbtn" type="button" aria-label="Photo of the run sheet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
         <button id="sayBtn" class="iconbtn" type="button" aria-pressed="false" aria-label="Read the call out loud"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg></button>
