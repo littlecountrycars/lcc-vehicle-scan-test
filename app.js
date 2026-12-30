@@ -1219,6 +1219,8 @@
      fine stays off; only problems are listed. */
   function quietDrive(rec, a) {
     const bad = a.findings.filter((f) => f.level === 'problem' || f.level === 'watch');
+    const cv = M.checks && M.checks.cruiseVerdict ? M.checks.cruiseVerdict(rec) : null;
+    if (cv && cv.flag) bad.unshift({ level: 'watch', title: cv.title, detail: cv.detail });
     const turbo = !!(M.checks && M.checks.turbo && M.checks.turbo(rec)), b = rec.boost || {};
     const turboCode = codeRows(rec).some((r) => causeOf(r.code) === 'Turbo');
     const missing = [];
@@ -1233,6 +1235,8 @@
     const oks = [];
     if (a.findings.some((f) => f.level === 'good' && /^Shifts looked clean|^Small RPM blips/.test(f.title))) oks.push('Shifts \u2705');
     if (a.findings.some((f) => f.level === 'good' && /^No new codes/.test(f.title))) oks.push('No new codes \u2705');
+    if (cv && cv.level === 'good') oks.push('No misfires at cruise \u2705');
+    else if (cv && !cv.checked) oks.push('Cruise misfires not checked');
     // Boost: shown when it matters (a turbo code on the truck) or when it couldn't be read on a turbo truck
     if (turbo && rec.hardRuns > 0) { if (!b.read) oks.push('Boost not read'); else if (turboCode) oks.push('Boost peak ' + b.peakPsi + (b.maxed ? '+' : '') + ' psi'); }
     if (oks.length) { const sub = document.createElement('span'); sub.textContent = oks.join('   '); el.appendChild(sub); }
@@ -1253,7 +1257,7 @@
     // Hard pull: from under hardFromMph to hardToMph within hardSecs. lowAt starts from the watcher's last slow reading:
     // before Dec 30 it started at 0, so the launch that started the drive (already past 8 mph on the first reading)
     // never counted, which is why the Dec 30 drive to 65 mph didn't finish by itself.
-    let lowAt = (opts && opts.lowAt) || 0, armed = true, recheck = false, enough = null, pullAt = 0, idleAt = 0, idleNext = false, coolF = null;   // hard pull: from under hardFromMph to hardToMph within hardSecs
+    let lowAt = (opts && opts.lowAt) || 0, armed = true, recheck = false, enough = null, pullAt = 0, idleAt = 0, idleNext = false, coolF = null, cruiseAtPull = 0;   // hard pull: from under hardFromMph to hardToMph within hardSecs
     busy = true; driving = true; endedByHand = false; resumeUntil = 0; setPill(); show($('driveBtn'), false); show($('driveLive')); show($('driveResult'), false); liveTop($('driveCard'));
     let wake = null; try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
     if (current.demo) { OBD.DEMO_TRUCK.demoRunning = true; OBD.DEMO_TRUCK.driveAt = Date.now(); }
@@ -1264,8 +1268,31 @@
       const t0iso = prev ? prev.start : new Date().toISOString();
       // After each hard pull, once it slows under 25 mph: codes (pending too) and each cylinder's misfire count again,
       // and the call updates while still driving
+      // Cruise misfire windows (Auction checks): counters read when a steady 45-62 mph stretch has held 5 s, and again
+      // 20 s later (or when it ends after at least 8 s). Each read pauses the live readings for a second or two.
+      let cSince = 0, cBase = null, cBusy = false;
+      const cruiseStep = async (S, last) => {
+        if (!(M.checks && M.checks.cruise) || !elm || cBusy || last.mph == null) return;
+        const steady = last.mph >= 45 && last.mph <= 62 && (last.rpm == null || last.rpm < 2300);
+        const closeWin = async () => {
+          cBusy = true; const mis = await OBD.readMisfires(elm); cBusy = false;
+          const part = S.filter((x) => x.t >= cBase.t && x.mph != null);
+          const avgOf = (k) => { const v = part.filter((x) => x[k] != null).map((x) => x[k]); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null; };
+          const w = { t0: new Date(cBase.t).toISOString(), secs: Math.round((last.t - cBase.t) / 1000), mph: avgOf('mph'), rpm: avgOf('rpm'), load: avgOf('load'), d: M.checks.cruiseDelta(cBase.mis, mis), start: cBase.mis, end: mis };
+          if (w.d) { M.checks.addCruise(rec, w); connLog('Cruise misfire check: ' + w.secs + ' s at ' + w.mph + ' mph, ' + (w.d.filter((x) => x.n).map((x) => 'cyl ' + x.cyl + ' +' + x.n).join(', ') || 'no misfires')); }
+          cBase = null;
+        };
+        if (steady) {
+          cSince = cSince || last.t;
+          if (!cBase && last.t - cSince > 5000) { cBusy = true; const mis = await OBD.readMisfires(elm); cBusy = false; if (mis) cBase = { t: Date.now(), mis }; else cSince = Infinity; }
+          else if (cBase && last.t - cBase.t > 20000) { await closeWin(); cSince = last.t; }
+        } else { if (cBase && last.t - cBase.t > 8000) await closeWin(); cBase = null; cSince = 0; }
+      };
       const between = async (S) => {
         const last = S[S.length - 1];
+        if (last) await cruiseStep(S, last);
+        // Finished on enough, still rolling at speed: wait for a cruise stretch (or for it to slow under 40) before ending
+        if (enough && last && last.mph != null && driveAbort && (last.mph < 40 || !(M.checks && M.checks.cruise) || ((rec.auctionChecks || {}).cruise || []).length > cruiseAtPull)) { driveAbort.abort(); return; }
         // Recheck once it slows under 25 mph, or (Auction) 5 seconds after the pull, so a quick 0-45 that keeps rolling still finishes
         if (!recheck || !elm || !last || last.mph == null) return;
         if (last.mph > 25 && !(M.autoSteps && M.holdCall && pullAt && last.t - pullAt > 5000)) return;
@@ -1279,7 +1306,7 @@
         // Auction: a hard pull and the code and misfire recheck after it is all the drive needs, so it finishes here
         // (Jonathan, Dec 30: "when it has enough for the test drive it should it just complete"). Before, it waited
         // until the truck sat stopped for driveSettleSecs (25 s) or the engine went off.
-        if (M.autoSteps && M.holdCall && rec.hardRuns > 0 && driveAbort) { enough = { r: rr, aft }; driveAbort.abort(); }
+        if (M.autoSteps && M.holdCall && rec.hardRuns > 0 && driveAbort) { enough = { r: rr, aft }; cruiseAtPull = ((rec.auctionChecks || {}).cruise || []).length; if (last.mph < 40 || !(M.checks && M.checks.cruise)) driveAbort.abort(); }
       };
       const turbo = !!(M.checks && M.checks.turbo && M.checks.turbo(rec)), sup = new Set(current.scan.supported || []);
       if (turbo && !rec.baroKpa && sup.has(0x33)) { const b = await OBD.readPid(elm, 0x33); if (b) rec.baroKpa = b[0]; }

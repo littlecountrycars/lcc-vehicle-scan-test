@@ -130,9 +130,18 @@ async function runMode(browser, base, mode) {
   }
   if (mode !== 'codes') {
   await page.click('#driveBtn');
-  await page.waitForTimeout(mode === 'auction' ? 20000 : 14000);   // Auction: long enough for a hard pull to 40+ mph
-  await page.click('#driveEnd');
-  await page.waitForSelector('#driveResult:not(.hidden)', { timeout: 30000 });
+  if (mode === 'auction') {
+    // Auction: a hard pull to 40+ mph, then it keeps rolling at 55: it waits for one steady cruise stretch (misfire
+    // counters before and after), then finishes by itself
+    await page.waitForSelector('#driveResult:not(.hidden)', { timeout: 80000 });
+    const dr = (await page.textContent('#driveVerdict')) + ' ' + (await page.textContent('#driveFindings'));
+    ok(/cylinder 3 at cruise: likely coil or plug/.test(dr), 'cruise misfire check: the demo truck\u2019s cylinder 3 rises at a steady 55 mph and is named: ' + dr.replace(/\s+/g, ' ').slice(0, 120));
+    ok(/Cruise misfire check: \d+ s at \d+ mph, cyl 3 \+\d+/.test(await page.textContent('#connLog')), 'the counters before and after the stretch are logged');
+  } else {
+    await page.waitForTimeout(14000);
+    await page.click('#driveEnd');
+    await page.waitForSelector('#driveResult:not(.hidden)', { timeout: 30000 });
+  }
   ok(true, 'drive recorded: ' + (await page.textContent('#driveVerdict')).trim());
   if (mode === 'checkin') {
     ok(await page.isVisible('#feltBox'), 'shift blip asks whether it felt like it slipped');
