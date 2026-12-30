@@ -1,4 +1,10 @@
 {
   "about": "Phone codes for sealing auction lists (modes/auction-list.js). A phone code is the public half of a key pair made on that phone; it can only lock a list for that phone, never open one, so it's safe here. Add one per phone from Settings > Auction lists > Set up this phone.",
-  "phones": []
+  "phones": [
+    {
+      "name": "Jonathan's phone",
+      "added": "2026-12-29",
+      "code": "BFsJOSKXt9MFbvV6XblZGEzH0Zc-v4f5G7mIQmGII9hT9uJbyxl9cG5bk0ikNkDVwaJ6b1yJEIw1XhChJnHkNVE"
+    }
+  ]
 }

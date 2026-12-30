@@ -20,7 +20,7 @@
 
   lane: true,
   driveName: 'Test drive',
-  driveIntro: 'No buttons: it records by itself from the moment you roll until you park. Don\u2019t touch the phone while moving. Give it at least one hard pull from a stop to 40+ mph, the way you run the track.',
+  driveIntro: 'No buttons: it records by itself when you roll, and finishes by itself once it has a hard pull from a stop to 40+ mph and has rechecked codes and misfires after it.',
 
   money: 'bid',
   estimateName: 'Estimated recon',
@@ -77,6 +77,11 @@
   // know about codes that are stored but won't throw a check engine light"). Others are only counted in one line.
   // Walk away rules (camshaft, transmission codes) still look at every code. Set false to list them all again.
   engineCodesMilOnly: true,
+  // Codes at the very top of the call card, before the call (Jonathan, Dec 30: "i need to see code info on the top of
+  // the screen... it told me it saw camshaft codes, but i want visual proof"): every code read, as the truck sent it,
+  // with what it means, stored/pending/permanent, which computer sent it, and one tap for the raw reply and read time.
+  // Background codes (light off) still show there, marked as not changing the call, so a red flag is never unproven.
+  codesOnTop: true,
   // Deep checks (modes/deep-checks.js): misfire cause, 6- or 10-speed, timing chain, 10-speed shifts.
   deepChecks: true,
   checksName: 'Auction checks',

@@ -189,6 +189,21 @@ ul.flags { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8
 ul.flags li { padding: 10px 12px; border-radius: 10px; font-size: 18px; font-weight: 700; border-left: 6px solid var(--muted); background: var(--surface); }
 ul.flags li.hard { border-left-color: var(--problem); } ul.flags li.soft { border-left-color: var(--lcc-orange); }
 ul.flags li span { display: block; font-size: 14px; font-weight: 400; color: var(--muted); }
+#callCodes { margin: 0 0 10px; padding: 0 0 10px; border-bottom: 1px solid var(--line); }
+ul.coderows { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+ul.coderows li { padding: 6px 10px; border-radius: 10px; background: var(--surface); border-left: 6px solid var(--muted); font-size: 14px; cursor: pointer; }
+ul.coderows li.hard { border-left-color: var(--problem); } ul.coderows li.soft, ul.coderows li.listed { border-left-color: var(--lcc-orange); }
+ul.coderows li.quiet { opacity: .85; }
+ul.coderows li .top { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+ul.coderows li .code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 16px; font-weight: 700; white-space: nowrap; }
+ul.coderows li .st { font-weight: 700; white-space: nowrap; font-size: 13px; }
+ul.coderows li .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+ul.coderows li .cost { font-style: normal; font-weight: 700; color: var(--muted); white-space: nowrap; }
+ul.coderows li .who { display: none; color: var(--muted); font-size: 13px; margin-top: 2px; }
+ul.coderows li.open .what { white-space: normal; } ul.coderows li.open .top { flex-wrap: wrap; } ul.coderows li.open .who { display: block; }
+.codefoot { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; justify-content: space-between; margin-top: 4px; }
+.proof { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--surface); font-size: 12px; }
+.proof pre { margin: 2px 0 8px; white-space: pre-wrap; word-break: break-all; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
 .bidline { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 2px solid var(--fg); }
 .bidline .kpi { font-size: 36px; }
 body.compact .callcard .bidline { background: var(--surface); border-top: 0; border-radius: 10px; padding: 8px 12px; } body.compact .callcard .bidline #callBidLabel { font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
@@ -374,6 +389,12 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
   </section>
 
   <section id="callCard" class="card callcard hidden" aria-live="polite">
+    <div id="callCodes" class="hidden"><span id="callCodesHead" class="muted small">Codes on this truck, read just now</span> <span id="callCodesNone" class="small"></span>
+      <ul id="codeRows" class="coderows hidden"></ul>
+      <div class="codefoot"><span id="codeWhoNote" class="muted small hidden"></span>
+      <button id="proofBtn" type="button" class="why hidden" aria-expanded="false">Show what the truck sent</button></div>
+      <div id="proofBox" class="proof hidden"></div>
+    </div>
     <div class="call"><span id="callWord" class="word"></span><span id="callWho" class="who"></span>
       <span class="calltools" data-modes="auction">
         <button id="photoBtn" class="iconbtn" type="button" aria-label="Photo of the run sheet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
@@ -389,7 +410,6 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
     <p id="callMath" class="muted small hidden" style="margin:4px 0 0"></p>
     <div id="callPrice"></div>
     <p id="callFees" class="feesnote hidden"><span>Buyer fee and transport are $0 in Settings, so the max bid comes out high by whatever they cost.</span> <button id="feesBtn" type="button" class="why">Set them</button></p>
-    <div id="callCodes" class="hidden" style="margin-top:10px"><span class="muted small">Codes on this truck, read just now</span> <span id="callCodesNone" class="small"></span></div>
     <div id="checksBox" class="hidden" style="margin-top:12px">
       <span id="checksBoxTitle" class="muted small">Auction checks</span>
     </div>

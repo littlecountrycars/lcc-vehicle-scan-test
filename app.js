@@ -464,6 +464,12 @@
       await elm.init(progress);
       elm.watchDead = true;
       const r = await OBD.runScan(elm, progress);
+      // Auction (the mode this read will open in): which computer sent each code, for the codes at the top
+      const nextM = MODES[autoPick] || MODES[store.get(LS.mode, '')];
+      if (nextM && nextM.codesOnTop && [...(r.stored || []), ...(r.pending || []), ...(r.permanent || [])].length) {
+        progress('Checking which computer sent each code');
+        try { r.codeWho = await OBD.whoSent(elm); } catch (e) { r.errors.push('who sent: ' + e.message); }
+      }
       if ((r.stored || []).length || (r.status && r.status.mil)) { progress('Reading freeze frame'); r.freeze = await OBD.freezeFrame(elm); }
       r.modules = await OBD.moduleScan(elm, makeOf({ vin: r.vin }), progress);
       $('scanBar').style.width = '100%'; $('scanStep').textContent = 'Done.';
@@ -526,7 +532,8 @@
     add('VIN', current.vin || 'Not readable', true);
     add('Computer odometer', current.scan.odometerMi ? fmtMi(current.scan.odometerMi) : null);
     const codes = shownCodes(current);
-    add('Codes', codes ? codes + ' found' : M.engineCodesMilOnly ? 'None lighting the check engine light' : 'None stored');
+    if (M.codesOnTop) { const n = codeRows(current).length; add('Codes', n ? n + ' read (listed at the top)' : 'None read'); }
+    else add('Codes', codes ? codes + ' found' : M.engineCodesMilOnly ? 'None lighting the check engine light' : 'None stored');
   }
   function renderVehicle() {
     if (!current) return;
@@ -541,6 +548,99 @@
     const vl = $('vehLine'); vl.textContent = vehicleLine(current); show(vl, !!vl.textContent);
   }
 
+  /* ---------- codes at the top (Auction, Jonathan Dec 30: "i need to see code info on the top of the screen...
+     it told me it saw camshaft codes, but i want visual proof") ----------
+     Every code read, as the truck sent it: what it means, stored / pending / permanent, which computer sent it, and
+     whether it's behind a flag. Background codes (stored, light off) show too, marked as not changing the call,
+     so nothing the app says about a code is ever without the code on screen. */
+  const ST_WORD = { stored: 'Stored', pending: 'Pending', permanent: 'Permanent', 'active now': 'Active now' };
+  function codeRows(rec) {
+    const s = (rec && rec.scan) || {}, who = s.codeWho && s.codeWho.codes, rows = [];
+    const put = (code, st, computer, extra) => {
+      let r = rows.find((x) => x.code === code && x.computer === computer);
+      if (!r) rows.push(r = Object.assign({ code, st: [], computer }, extra));
+      if (!r.st.includes(st)) r.st.push(st);
+    };
+    const eng = (c, st, extra) => put(c, st, who && who[c + ':' + st] ? who[c + ':' + st].join(' and ') : null, Object.assign({ engine: true }, extra));
+    (s.stored || []).forEach((c) => eng(c, 'stored')); (s.pending || []).forEach((c) => eng(c, 'pending')); (s.permanent || []).forEach((c) => eng(c, 'permanent'));
+    const a = rec && rec.afterRead;
+    if (a) [...(a.stored || []).map((c) => [c, 'stored']), ...(a.pending || []).map((c) => [c, 'pending'])]
+      .forEach(([c, st]) => { if (!rows.some((r) => r.code === c && r.st.includes(st))) eng(c, st, { afterDrive: true }); });
+    ((s.modules && s.modules.modules) || []).forEach((m) => m.codes.forEach((c) => put(c.code, c.active ? 'active now' : 'stored', m.name, { base: c.base, module: m.name })));
+    return rows;
+  }
+  const tOf = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); };
+  function renderCodeBox() {
+    if (!current || !M.codesOnTop) return;
+    const rec = current, s = rec.scan || {}, st = s.status, rows = codeRows(rec), flags = isBid() ? redFlags(rec) : [];
+    const listed = new Set(codesOf(rec)), bag = !!M.airbagIsNote;
+    const flagOf = (r) => flags.filter((f) => (f.title + ' ' + f.detail).includes(r.base || r.code)).sort((x, y) => (x.sev === 'hard' ? 0 : 1) - (y.sev === 'hard' ? 0 : 1))[0];
+    const first = (s.raw || []).find((x) => x.cmd === '03');
+    $('callCodesHead').textContent = (rows.length ? rows.length + ' code' + (rows.length > 1 ? 's' : '') : 'Codes') + ' read ' +
+      (tOf((first && first.at) || s.at) || 'just now') + (st ? ', check engine light ' + (st.mil ? 'on' : 'off') : '');
+    // What came back: none, a failed read, or a read that's missing a part
+    const what = { '03': 'stored', '07': 'pending', '0A': 'permanent' };
+    const errs = (s.errors || []).map((e) => e.match(/^(03|07|0A):/)).filter(Boolean).map((m) => what[m[1]]);
+    const d = sinceLast(rec), notes = [];
+    if (d) notes.push(sinceWords(d) + '.');
+    if (errs.length === 3 && !rows.length) notes.push('Code read failed for stored, pending and permanent codes. No codes here means it couldn\u2019t read them, not that there are none. Read the vehicle again.');
+    else if (errs.length) notes.push('Couldn\u2019t read the ' + errs.join(' and ') + ' codes, so this list may be missing some.');
+    else if (!rows.length) notes.push('No codes read. Stored, pending and permanent all came back empty.');
+    if (s.modules && s.modules.note) notes.push('Other modules not read: ' + s.modules.note);
+    $('callCodesNone').textContent = notes.join(' ');
+    // The rows: red flags first, then what's listed, then background codes
+    const rank = { hard: 0, soft: 1, listed: 2, quiet: 3 }, ul = $('codeRows'); ul.textContent = '';
+    rows.map((r) => {
+      const f = flagOf(r), airbag = r.module && /Airbag/.test(r.module) && bag;
+      r.level = f ? f.sev : airbag ? 'quiet' : r.module ? 'listed' : (listed.has(r.code) || r.afterDrive || !r.st.every((x) => x === 'stored') || (st && st.mil)) ? 'listed' : 'quiet';
+      r.flag = f; r.airbag = airbag; return r;
+    }).sort((x, y) => rank[x.level] - rank[y.level]).forEach((r) => {
+      // One line each (code, status, meaning, rough cost) to keep the page short; tap for who sent it and the flag
+      const li = document.createElement('li'); li.className = r.level;
+      const top = document.createElement('div'); top.className = 'top';
+      const c = document.createElement('span'); c.className = 'code'; c.textContent = r.code;
+      const w = document.createElement('span'); w.className = 'st';
+      w.textContent = (r.afterDrive ? 'New after drive: ' : '') + r.st.map((x) => ST_WORD[x] || x).join(' + ') + (r.engine && st && !st.mil && r.st.includes('stored') ? ', light off' : '');
+      const what1 = document.createElement('span'); what1.className = 'what';
+      what1.textContent = r.engine ? OBD.describeCode(r.code) : (r.module + (/computer$/i.test(r.module) ? '' : ' module') + ': ' + OBD.describeCode(r.base || r.code));
+      top.append(c, w, what1);
+      const fx = r.engine ? OBD.fixFor(r.code) : OBD.moduleFix(r.module);
+      if (r.level !== 'quiet' && fx && fx.range && fx.range[1] > 0) { const m = document.createElement('em'); m.className = 'cost'; m.textContent = money(fx.range[0]) + '\u2013' + money(fx.range[1]); top.appendChild(m); }
+      li.appendChild(top);
+      const who = document.createElement('span'); who.className = 'who';
+      const from = r.computer ? 'Sent by: ' + (/computer$/i.test(r.computer) ? r.computer.toLowerCase().replace(/^\w/, (x) => x.toUpperCase()) : r.computer + ' module') + '. ' : '';
+      who.textContent = from + (r.flag ? (r.flag.sev === 'hard' ? 'Red flag: ' : 'Flag: ') + r.flag.title : r.airbag ? 'Airbag code noted; it doesn\u2019t change the call.' : r.level === 'quiet' ? 'Not lighting the check engine light, so it doesn\u2019t change the call.' : '');
+      if (who.textContent) li.appendChild(who);
+      li.onclick = () => li.classList.toggle('open');
+      ul.appendChild(li);
+    });
+    // Who sent the engine codes, said once when it's the same computer for all of them
+    const engs = rows.filter((r) => r.engine), senders = [...new Set(engs.map((r) => r.computer || ''))];
+    const sentLine = engs.length && senders.length === 1 && senders[0] ? 'Engine codes sent by the ' + senders[0].toLowerCase() + '. Tap a code for more.' : rows.length ? 'Tap a code for more.' : '';
+    show(ul, rows.length > 0);
+    const unknown = rows.some((r) => r.engine && !r.computer);
+    $('codeWhoNote').textContent = unknown ? 'Which computer sent ' + (engs.length > 1 ? 'the engine codes' : 'this code') + ' wasn\u2019t recorded on this read. Tap a code for more.' : sentLine;
+    show($('codeWhoNote'), !!$('codeWhoNote').textContent);
+    // Proof: the truck's raw replies and when they came in, kept with this scan
+    const box = $('proofBox'), raws = [];
+    const NAME = { '0101': 'Check engine light and code count (01 01)', '03': 'Stored codes (03)', '07': 'Pending codes (07)', '0A': 'Permanent codes (0A)' };
+    (s.raw || []).forEach((x) => raws.push([NAME[x.cmd] || x.cmd, x]));
+    ((s.codeWho && s.codeWho.raw) || []).forEach((x) => raws.push([(NAME[x.cmd] || x.cmd) + ', read again with the sender\u2019s address', x]));
+    ((rec.afterRead && rec.afterRead.raw) || []).forEach((x) => raws.push([(NAME[x.cmd] || x.cmd) + ', after the drive', x]));
+    ((s.modules && s.modules.modules) || []).forEach((m) => { if (m.raw) raws.push([m.name + (/computer$/i.test(m.name) ? '' : ' module') + ' codes (19 02)', { at: m.at, reply: m.raw }]); });
+    box.textContent = '';
+    const p = (t, cls) => { const e = document.createElement(cls ? 'pre' : 'div'); e.textContent = t; box.appendChild(e); return e; };
+    if (raws.length) {
+      p('Read ' + new Date(s.at).toLocaleDateString() + (s.adapter ? ' with the ' + s.adapter + ' scanner' : '') + (s.protocol ? ', protocol ' + s.protocol : '') + '.');
+      raws.forEach(([label, x]) => { const b = document.createElement('b'); b.textContent = (x.at ? tOf(x.at) + '  ' : '') + label; box.appendChild(b); p(x.reply || ('No reply: ' + (x.error || 'nothing came back')), true); });
+      p('How to read it: a reply starts 43 (stored), 47 (pending) or 4A (permanent). On most trucks the next byte is how many codes, then two bytes per code: 00 16 is P0016, 01 71 is P0171. NO DATA means none.');
+    } else p('This scan was read before the app kept the truck\u2019s raw reply. Read the vehicle again to see it.');
+    show($('proofBtn'));
+    if (box.dataset.rec !== rec.id) { box.dataset.rec = rec.id; $('proofBtn').setAttribute('aria-expanded', 'false'); $('proofBtn').textContent = 'Show what the truck sent'; }
+    const open = $('proofBtn').getAttribute('aria-expanded') === 'true';
+    show(box, open);
+    $('proofBtn').onclick = () => { const o = $('proofBtn').getAttribute('aria-expanded') !== 'true'; $('proofBtn').setAttribute('aria-expanded', String(o)); $('proofBtn').textContent = o ? 'Hide what the truck sent' : 'Show what the truck sent'; show(box, o); };
+  }
   function renderScan() {
     const r = current.scan, a = current.assessment;
     const codes = shownCodes(current);
@@ -553,7 +653,8 @@
     // answer ("Needs a look") is left out, and the rest is one tap under Readings
     const inCall = !!(tight && M.codesInCall);
     const box = $('callCodes'); show(box, inCall); show($('verdict'), !inCall); $('resultTitle').textContent = inCall ? 'Readings' : 'Health';
-    if (inCall) {
+    if (inCall && M.codesOnTop) { box.appendChild($('codeLines')); show($('codeLines'), false); renderCodeBox(); }
+    else if (inCall) {
       box.appendChild($('codeLines'));
       const bag = M.airbagIsNote ? a.findings.filter((f) => f.moduleCode && /Airbag/.test(f.module || '') && f.level !== 'good').map((f) => f.moduleCode) : [];
       $('callCodesNone').textContent = (all.some(isCode) ? '' : M.engineCodesMilOnly ? 'None lighting the check engine light.' : 'None stored.') +
@@ -643,8 +744,8 @@
 
   /* ---------- steps that start by themselves (modes with autoSteps) ----------
      While nothing runs, read speed and RPM every second or so. Engine running and standing still for 3 reads:
-     the idle check starts. Rolling at 5 mph or more: the drive starts, and it ends by itself once the truck has
-     been over 15 mph and then sits stopped for 6 seconds. The buttons stay for a rerun or a manual start. */
+     the idle check starts. Rolling at 5 mph or more: the drive starts. Auction: it finishes by itself after a hard
+     pull and the code recheck that follows; otherwise once the truck has been over 15 mph and then sits stopped. The buttons stay for a rerun or a manual start. */
   let watching = false;
   async function watchSteps() {
     if (watching || !M.autoSteps) return; watching = true;
@@ -657,8 +758,8 @@
         if (busy || current !== rec) continue;
         if (v.rpm == null && v.mph == null) { if (++blind >= 6 && !autoBlind) { autoBlind = true; connLog('Truck isn\u2019t sharing RPM or speed: showing the start buttons'); stageNow(); } continue; }
         blind = 0;
-        if (!rec.idleAssessment && !rec.driveAssessment && !(v.mph >= 5)) stage(v.rpm > 400 ? 'Engine running: idle check starting' : 'Start the truck', 'act', v.rpm > 400 ? Math.round(v.rpm) + ' RPM in park. Foot off the gas, A/C off.' : 'The idle check starts by itself once it\u2019s running in park.');
-        if (v.mph != null && v.mph >= 5) { startDrive({ auto: true }); still = 0; continue; }
+        if (!rec.idleAssessment && !rec.driveAssessment && !(v.mph >= 5)) stage(v.rpm > 400 ? 'Running idle test' : 'Start the truck', v.rpm > 400 ? 'wait' : 'act', v.rpm > 400 ? '' : 'The idle check starts by itself once it\u2019s running in park.');
+        if (v.mph != null && v.mph >= 5 && !(rec.driveAssessment && rec.hardRuns > 0)) { startDrive({ auto: true }); still = 0; continue; }
         if (v.rpm > 400 && (v.mph == null || v.mph < 1) && !rec.idleAssessment && !rec.driveAssessment) { if (++still >= 3) { still = 0; runIdle(idleSecs()); } }
         else still = 0;
       }
@@ -694,14 +795,18 @@
     if (!navigator.onLine) { if (manual) { listMsg = 'No signal; using the list already on the phone.'; renderListStatus(); } return; }
     const k = await getPhoneKey(); if (!k) { if (manual) { listMsg = 'Set up this phone first.'; renderListStatus(); } return; }
     listChecked = Date.now();
+    // The answer goes in the Settings box itself: a toast sits behind the open Settings window, so a tap that
+    // found the same list looked like the button did nothing (Jonathan, Dec 29)
+    const btn = $('listCheck'); if (manual) { btn.textContent = 'Checking\u2026'; listMsg = ''; renderListStatus(); }
     try {
       const res = await fetch(listUrl() + '?t=' + Date.now(), { cache: 'no-store' });
       if (res.status === 404) { listMsg = manual ? 'No list waiting.' : ''; renderListStatus(); return; }
       const plain = await AL.open(await res.json(), k.pair, k.code);
       if (!plain) { listMsg = 'The waiting list isn\u2019t sealed for this phone yet.'; renderListStatus(); return; }
-      listMsg = ''; saveList(AL.prune(plain));
-      if (manual) toast(AL.count(alist || {}) ? 'Auction list loaded: ' + AL.count(alist) + ' vehicles.' : 'No vehicles on the list; cleared it from this phone.');
+      listMsg = manual ? (AL.count(AL.prune(plain)) ? 'Checked just now: this is the newest list.' : 'Checked just now: no vehicles waiting, so the list was cleared.') : '';
+      saveList(AL.prune(plain));
     } catch (e) { listMsg = manual ? 'Couldn\u2019t get the list: ' + ((e && e.message) || 'error') : ''; renderListStatus(); }
+    finally { if (manual) btn.textContent = 'Check for a new list'; }
   }
   // The truck on screen: is it on the list? Fills the expected sale price with the retail (unless one was typed)
   function applyListed(rec) {
@@ -854,7 +959,7 @@
     if (busy) return;
     const running = current.scan && current.scan.engineRunning;
     if (current.driveAssessment) { const c = isBid() ? theCall(current) : null;
-      if (c && c.held) stage('Needs a hard pull', 'act', 'From a stop to ' + M.hardToMph + '+ mph. It picks up by itself when you roll.');
+      if (c && c.held) stage('Done: not tested under load', 'wait', 'No hard pull from a stop to ' + M.hardToMph + '+ mph was recorded, so no call yet. Rolling again picks it up.');
       else stage(c ? 'Done: ' + c.word : 'Done', c && c.level === 'good' ? 'ready' : 'wait', c ? c.why : ''); }
     else if (current.idleAssessment) stage('Ready for ' + M.driveName.toLowerCase(), 'ready', M.autoSteps ? 'Just drive: it starts recording when you roll.' : 'Tap Start ' + M.driveName.toLowerCase() + ' before you roll.');
     else if (current.crankAssessment || running) stage(M.autoSteps ? 'In park: idle check starts by itself' : 'Engine running: run the idle check', 'act', 'Foot off the gas, A/C off.');
@@ -950,11 +1055,12 @@
     if (current.demo) OBD.DEMO_TRUCK.demoRunning = true;
     const pts = [];
     try {
-      if (M.checks && M.checks.beforeIdle) { stage('Idling: don\u2019t touch the gas', 'wait', 'Reading each cylinder\u2019s misfire counter\u2026'); await M.checks.beforeIdle(current, { elm, OBD }); }
+      // Jonathan, Dec 30: "running idle test and test drive are plenty": one status line per step, no instructions
+      if (M.checks && M.checks.beforeIdle) { stage('Running idle test', 'wait', ''); await M.checks.beforeIdle(current, { elm, OBD }); }
       const r = await OBD.idleCheck(elm, {
         seconds, supported: current.scan.supported, stopIfMoving: !!(M.autoSteps && !current.demo),
         onSample: (rpm, frac) => { pts.push(rpm); $('rpmNow').textContent = Math.round(rpm); $('idleBar').style.width = Math.min(100, frac * 100) + '%'; drawSpark(pts);
-          stage('Idling: don\u2019t touch the gas', 'wait', Math.max(0, Math.ceil(seconds * (1 - frac))) + ' s left \u00b7 ' + Math.round(rpm) + ' RPM'); }
+          stage('Running idle test', 'wait', Math.max(0, Math.ceil(seconds * (1 - frac))) + ' s left'); }
       });
       if (r.lost) throw new Error('SCANNER_LOST');
       if (M.checks && M.checks.afterIdle) M.checks.afterIdle(current, r);
@@ -1017,14 +1123,14 @@
     // Rolling again after the drive settled: carry on the same drive (Auction: the whole outing is one drive)
     const prev = auto && M.autoSteps && lastDrive && lastDrive.id === rec.id && lastDrive.r ? lastDrive.r : null, prevS = prev ? prev.samples : [];
     let peak = prevS.reduce((x, s) => Math.max(x, s.mph || 0), 0), stopAt = 0, offAt = 0;   // auto end: over 15 mph, then stopped (6 s, or Auction's driveSettleSecs), or the engine off
-    let lowAt = 0, armed = true, recheck = false;   // hard pull: from under hardFromMph to hardToMph within hardSecs
+    let lowAt = 0, armed = true, recheck = false, enough = null;   // hard pull: from under hardFromMph to hardToMph within hardSecs
     busy = true; setPill(); show($('driveBtn'), false); show($('driveLive')); show($('driveResult'), false);
     let wake = null; try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
     if (current.demo) { OBD.DEMO_TRUCK.demoRunning = true; OBD.DEMO_TRUCK.driveAt = Date.now(); }
     driveAbort = new AbortController();
-    const t0 = Date.now(); let miles = 0, last = null;
+    const t0 = Date.now(); let miles = 0, last = null, finished = false;
     try {
-      stage('Driving: hands off the phone', 'wait', 'Firmly from a stop to 35\u201345 mph, then stop.' + (M.autoSteps ? ' It ends by itself when you stop.' : ' Tap End when stopped.'));
+      stage(M.driveName, 'wait', '');
       const t0iso = prev ? prev.start : new Date().toISOString();
       // After each hard pull, once it slows under 25 mph: codes (pending too) and each cylinder's misfire count again,
       // and the call updates while still driving
@@ -1034,10 +1140,14 @@
         recheck = false;
         const rr = { start: t0iso, samples: prevS.concat(S), errors: [], multi: false, rate: null };
         const aft = await OBD.afterDrive(elm);
+        rec.afterRead = { at: new Date().toISOString(), stored: aft.stored, pending: aft.pending, raw: aft.raw };
         if (M.checks && M.checks.afterDrive && elm) await M.checks.afterDrive(rec, rr, { elm, OBD });
         if (current !== rec) return;
         rec.driveFelt = rec.driveFelt || null; lastDrive = { id: rec.id, r: rr, aft }; assessDriveNow(); renderCall();
-        stage('Driving: ' + theCall(rec).word, 'wait', 'Codes and misfires rechecked after the hard pull.');
+        // Auction: a hard pull and the code and misfire recheck after it is all the drive needs, so it finishes here
+        // (Jonathan, Dec 30: "when it has enough for the test drive it should it just complete"). Before, it waited
+        // until the truck sat stopped for driveSettleSecs (25 s) or the engine went off.
+        if (M.autoSteps && M.holdCall && rec.hardRuns > 0 && driveAbort) { enough = { r: rr, aft }; driveAbort.abort(); }
       };
       const r = await OBD.driveLog(elm, { signal: driveAbort.signal, supported: current.scan.supported, between, extras: M.checks && M.checks.driveExtras ? M.checks.driveExtras(current, OBD) : [], onSample: (smp) => {
         if (smp.mph != null) $('mphNow').textContent = Math.round(smp.mph);
@@ -1051,7 +1161,7 @@
           else if (armed && lowAt && smp.mph >= M.hardToMph && smp.t - lowAt <= M.hardSecs * 1000) {
             armed = false; rec.hardRuns = (rec.hardRuns || 0) + 1; recheck = true;
             connLog('Hard pull ' + rec.hardRuns + ': ' + Math.round(smp.mph) + ' mph in ' + Math.round((smp.t - lowAt) / 1000) + ' s');
-            stage('Hard pull recorded', 'wait', 'It rechecks codes and misfires when you slow down.');
+            stage(M.driveName, 'wait', 'Hard pull recorded');
           }
         }
         if (smp.rpm != null) $('driveRpm').textContent = Math.round(smp.rpm);
@@ -1068,19 +1178,34 @@
         connLog('Drive kept with ' + r.samples.length + ' readings after the scanner dropped');
         return;
       }
-      $('driveSoFar').textContent = 'Checking for new codes\u2026';
-      stage('Park it: checking for new codes', 'wait', 'Leave it running for a few seconds.');
-      const aft = await OBD.afterDrive(elm);
+      // Finished on enough (hard pull + recheck just now): those codes are the after-drive read
+      let aft = enough && enough.aft;
+      if (!aft) {
+        $('driveSoFar').textContent = 'Checking for new codes\u2026';
+        stage(M.driveName, 'wait', M.stages ? 'Checking for new codes' : '');
+        aft = await OBD.afterDrive(elm);
+        current.afterRead = { at: new Date().toISOString(), stored: aft.stored, pending: aft.pending, raw: aft.raw };
+      }
       if (M.checks && M.checks.afterDrive) await M.checks.afterDrive(current, r, { elm, OBD });
       if (!prev) current.driveFelt = null;
       lastDrive = { id: current.id, r, aft };
       assessDriveNow();
+      if (M.autoSteps && M.stages) finished = true;
     } catch (e) {
       err($('scanErr'), !transport ? 'The scanner dropped during the ' + M.driveName.toLowerCase() + '. What it recorded is kept.' : M.driveName + ' stopped: ' + ((e && e.message) || 'unknown error'));
     } finally {
       if (wake) try { wake.release(); } catch (e) {}
       busy = false; setPill(); show($('driveLive'), false); show($('driveBtn')); $('driveBtn').textContent = 'Record another ' + M.driveName.toLowerCase(); stageNow();
+      if (finished && current === rec) doneSignal(rec);
     }
+  }
+  // One clear "done" so he doesn't have to look: a buzz, and with read-out on, the words and then the call
+  function doneSignal(rec) {
+    try { if (navigator.vibrate) navigator.vibrate([150, 80, 150]); } catch (e) {}
+    const c = isBid() ? theCall(rec) : null;
+    lastSaid = ''; clearTimeout(sayTimer);
+    say(M.driveName + ' done.' + (c && c.held ? ' No hard pull was recorded, so no call yet.' : ''));
+    if (c && !c.held) setTimeout(() => sayCall(theCall(rec), true), 1800);
   }
 
   /* ---------- estimate / recon cost ---------- */
@@ -1179,20 +1304,23 @@
     if (rec.vin && s.vinValid === false) add('soft', 'VIN doesn\u2019t check out', 'Compare the computer VIN to the dash plate and door jamb.');
     if (st && st.mil) add('soft', 'Check engine light is on', '');
     const codes = [...new Set([...(s.stored || []), ...(s.pending || []), ...(s.permanent || [])])];
-    const never = walkAwayCodes(modeOf(rec), codes);
-    if (never.length) add('hard', modeOf(rec).walkAwayReason || 'Code we don\u2019t buy', never.map((c) => c + ' ' + OBD.describeCode(c)).join('; '));
+    // Codes at the top (Auction): a flag about codes names them, so every word about a code points to one on screen
+    const m0 = modeOf(rec), named = (t, cs) => m0.codesOnTop ? t.replace(/\bcodes?\b/i, (w) => w + ' ' + cs.join(', ')) : t;
+    const never = walkAwayCodes(m0, codes);
+    if (never.length) add('hard', named(m0.walkAwayReason || 'Code we don\u2019t buy', never), never.map((c) => c + ' ' + OBD.describeCode(c)).join('; '));
     const trans = codes.filter((c) => /^P0(7|8)/.test(c));
-    if (trans.length) add('hard', 'Transmission code' + (trans.length > 1 ? 's' : ''), trans.join(', '));
+    if (trans.length) add('hard', named('Transmission code' + (trans.length > 1 ? 's' : ''), trans), trans.join(', '));
     const mods = (s.modules && s.modules.modules) || [];
     mods.forEach((m) => {
       if (!m.codes.length) return;
+      const mt = (t) => m0.codesOnTop ? t + ': ' + [...new Set(m.codes.map((c) => c.code))].join(', ') : t;
       if (/Airbag/.test(m.name) && modeOf(rec).airbagIsNote) return;   // Auction: a note beside the codes, not a red flag (Jonathan, Dec 28: "we generally sell around those")
-      if (/Airbag/.test(m.name)) add('hard', 'Airbag fault', m.codes.map((c) => c.code).join(', ') + '. Must be fixed before sale.');
-      else if (/Transmission/.test(m.name) && m.codes.some((c) => c.active)) add('hard', 'Transmission module fault', m.codes.map((c) => c.code).join(', '));
-      else if (/ABS|steering|4x4/i.test(m.name) && m.codes.some((c) => c.active)) add('soft', m.name + ' fault', m.codes.map((c) => c.code).join(', '));
+      if (/Airbag/.test(m.name)) add('hard', mt('Airbag fault'), m.codes.map((c) => c.code).join(', ') + '. Must be fixed before sale.');
+      else if (/Transmission/.test(m.name) && m.codes.some((c) => c.active)) add('hard', mt('Transmission module fault'), m.codes.map((c) => c.code).join(', '));
+      else if (/ABS|steering|4x4/i.test(m.name) && m.codes.some((c) => c.active)) add('soft', mt(m.name + ' fault'), m.codes.map((c) => c.code).join(', '));
     });
     const big = codes.filter((c) => OBD.fixFor(c).tier === '$$$' && !/^P0(7|8)/.test(c) && !never.includes(c));
-    if (big.length) add('soft', 'Big-ticket code' + (big.length > 1 ? 's' : ''), big.map((c) => c + ' ' + OBD.describeCode(c)).join('; '));
+    if (big.length) add('soft', named('Big-ticket code' + (big.length > 1 ? 's' : ''), big), big.map((c) => c + ' ' + OBD.describeCode(c)).join('; '));
     const ia = rec.idleAssessment;
     if (ia) ia.findings.forEach((f) => { if (f.level === 'problem' && /Misfire|Rough|lean|rich/i.test(f.title)) add('soft', f.title, ''); });
     const da = rec.driveAssessment;
@@ -1224,11 +1352,11 @@
     const flags = redFlags(rec), hard = flags.filter((f) => f.sev === 'hard'), soft = flags.filter((f) => f.sev === 'soft');
     const mb = maxBid(rec), recon = estTotal(rec);
     let level = 'good', why = 'Nothing serious found.';
-    if (hard.length) { level = 'problem'; why = hard.map((f) => f.title).join(', ') + '.'; }
+    if (hard.length) { level = 'problem'; why = hard.map((f) => f.title.replace(/\.$/, '')).join(', ') + '.'; }
     else if (mb && mb.bid <= 0) { level = 'problem'; why = 'Recon and profit eat the whole expected sale price.'; }
     else if (soft.length || recon > 1000) { level = 'watch'; why = (soft.length ? soft.map((f) => f.title).join(', ') + '. ' : '') + (recon > 1000 ? 'About ' + money(recon) + ' in likely recon.' : ''); }
     // Codes beside the call: say why they don't change it
-    if (level === 'good' && m.codesInCall && shownCodes(rec)) why += ' The codes below are priced into recon; none is serious enough to change the call.';
+    if (level === 'good' && m.codesInCall && shownCodes(rec)) why += ' The codes ' + (m.codesOnTop ? 'above' : 'below') + ' are priced into recon; none is serious enough to change the call.';
     // Auction: no call until a hard pull under load (Jonathan, Dec 28: misfires and bad shifts show under load, so an
     // early Bid misleads). A serious problem still shows at once.
     const held = !!(m.holdCall && level !== 'problem' && !(rec.hardRuns > 0));
@@ -1258,6 +1386,7 @@
       const b = document.createElement('button'); b.type = 'button'; b.className = 'why'; b.textContent = '+ ' + (fl.length - 3) + ' more reason' + (fl.length - 3 > 1 ? 's' : '');
       b.onclick = () => { ul.classList.add('all'); li.remove(); }; li.appendChild(b); ul.appendChild(li);
     }
+    if (M.codesOnTop && M.compact && picked()) renderCodeBox();
     show($('callBid'), !!c.mb);
     show($('callFees'), !!(M.feesReminder && !per().fees && !(c.mb && c.mb.buyFee != null) && !(current.listed && current.listed.fees)));
     renderListed(c);
