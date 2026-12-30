@@ -822,8 +822,9 @@
         if (v.mph != null && v.mph < (M.hardFromMph || 8)) lowT = Date.now();
         if (!rec.idleAssessment && !rec.driveAssessment && !(v.mph >= 5)) stage(v.rpm > 400 ? 'Running idle test' : 'Start the truck', v.rpm > 400 ? 'wait' : 'act', v.rpm > 400 ? '' : 'The idle check starts by itself once it\u2019s running in park.');
         // After End test drive by hand, no drive starts by itself on this truck (Jonathan, Dec 30: "when I press that
-        // button, I should be overriding that restart"); Record another test drive (or Resume) is the way back in
-        if (v.mph != null && v.mph >= 5 && !rec.handEnded && !(rec.driveAssessment && rec.hardRuns > 0)) { startDrive({ auto: true, lowAt: lowT }); still = 0; continue; }
+        // button, I should be overriding that restart"); Record another test drive (or Resume) is the way back in.
+        // Auction: rolling again after a stop carries on the same drive, so the misfire watch keeps going.
+        if (v.mph != null && v.mph >= 5 && !rec.handEnded && (!(rec.driveAssessment && rec.hardRuns > 0) || (M.quietDrive && M.checks && M.checks.cruise))) { startDrive({ auto: true, lowAt: lowT }); still = 0; continue; }
         // Idle test not done yet: it runs at any stop with the engine idling (0 mph, under 1,200 RPM; Jonathan, Dec 30),
         // before the drive, or after it at the end of the lane or back in the spot
         if (v.rpm > 400 && v.rpm < 1200 && (v.mph == null || v.mph < 1) && !rec.idleAssessment) { if (++still >= 3) { still = 0; runIdle(idleSecs(), { atStop: !!rec.driveAssessment }); } }
@@ -913,8 +914,8 @@
   }
   function syncSay() { const on = per().speak; $('sayBtn').setAttribute('aria-pressed', on ? 'true' : 'false'); }
   let sayTimer = null;
-  function sayCall(c, now) {
-    if (!M.readOut || !per().speak || busy || c.held) return;
+  function sayCall(c, now, evenBusy) {   // evenBusy: the drive's done signal, said while the misfire watch still runs
+    if (!M.readOut || !per().speak || (busy && !evenBusy) || c.held) return;
     const reasons = c.flags.slice().sort((a, b) => (a.sev === 'hard' ? 0 : 1) - (b.sev === 'hard' ? 0 : 1)).slice(0, 2).map((f) => f.title.replace(/\(.*?\)/g, ''));
     const bid = c.mb ? (c.mb.bid > 0 ? 'Max bid ' + money(c.mb.bid) + '.' : 'No max bid.') : '';
     const text = [c.word + '.', reasons.join('. ') + (reasons.length ? '.' : ''), bid].filter(Boolean).join(' ');
@@ -1235,8 +1236,8 @@
     const oks = [];
     if (a.findings.some((f) => f.level === 'good' && /^Shifts looked clean|^Small RPM blips/.test(f.title))) oks.push('Shifts \u2705');
     if (a.findings.some((f) => f.level === 'good' && /^No new codes/.test(f.title))) oks.push('No new codes \u2705');
-    if (cv && cv.level === 'good') oks.push('No misfires at cruise \u2705');
-    else if (cv && !cv.checked) oks.push('Cruise misfires not checked');
+    if (cv && cv.level === 'good') oks.push('No misfires while driving \u2705');
+    else if (cv && !cv.checked) oks.push('Misfires: not enough driving to tell');
     // Boost: shown when it matters (a turbo code on the truck) or when it couldn't be read on a turbo truck
     if (turbo && rec.hardRuns > 0) { if (!b.read) oks.push('Boost not read'); else if (turboCode) oks.push('Boost peak ' + b.peakPsi + (b.maxed ? '+' : '') + ' psi'); }
     if (oks.length) { const sub = document.createElement('span'); sub.textContent = oks.join('   '); el.appendChild(sub); }
@@ -1250,15 +1251,15 @@
   async function startDrive(opts) {
     if (!elm || busy || !current) return;
     const rec = current, auto = !!(opts && opts.auto);
-    if (!auto) rec.handEnded = false;   // Record another test drive: auto start comes back for this truck
+    if (!auto) { rec.handEnded = false; rec.doneSaid = false; }   // Record another test drive: auto start comes back for this truck
     // Rolling again after the drive settled: carry on the same drive (Auction: the whole outing is one drive)
     const prev = auto && M.autoSteps && lastDrive && lastDrive.id === rec.id && lastDrive.r ? lastDrive.r : null, prevS = prev ? prev.samples : [];
     let peak = prevS.reduce((x, s) => Math.max(x, s.mph || 0), 0), stopAt = 0, offAt = 0;   // auto end: over 15 mph, then stopped (6 s, or Auction's driveSettleSecs), or the engine off
     // Hard pull: from under hardFromMph to hardToMph within hardSecs. lowAt starts from the watcher's last slow reading:
     // before Dec 30 it started at 0, so the launch that started the drive (already past 8 mph on the first reading)
     // never counted, which is why the Dec 30 drive to 65 mph didn't finish by itself.
-    let lowAt = (opts && opts.lowAt) || 0, armed = true, recheck = false, enough = null, pullAt = 0, idleAt = 0, idleNext = false, coolF = null, cruiseAtPull = 0;   // hard pull: from under hardFromMph to hardToMph within hardSecs
-    busy = true; driving = true; endedByHand = false; resumeUntil = 0; setPill(); show($('driveBtn'), false); show($('driveLive')); show($('driveResult'), false); liveTop($('driveCard'));
+    let lowAt = (opts && opts.lowAt) || 0, armed = true, recheck = false, enough = null, pullAt = 0, idleAt = 0, idleNext = false, coolF = null;   // hard pull: from under hardFromMph to hardToMph within hardSecs
+    busy = true; driving = true; endedByHand = false; resumeUntil = 0; setPill(); show($('driveBtn'), false); show($('driveLive')); show($('driveResult'), !!(prev && rec.hardRuns > 0 && rec.driveAssessment)); liveTop(prev && rec.hardRuns > 0 && rec.driveAssessment ? null : $('driveCard'));
     let wake = null; try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
     if (current.demo) { OBD.DEMO_TRUCK.demoRunning = true; OBD.DEMO_TRUCK.driveAt = Date.now(); }
     driveAbort = new AbortController();
@@ -1268,31 +1269,45 @@
       const t0iso = prev ? prev.start : new Date().toISOString();
       // After each hard pull, once it slows under 25 mph: codes (pending too) and each cylinder's misfire count again,
       // and the call updates while still driving
-      // Cruise misfire windows (Auction checks): counters read when a steady 45-62 mph stretch has held 5 s, and again
-      // 20 s later (or when it ends after at least 8 s). Each read pauses the live readings for a second or two.
-      let cSince = 0, cBase = null, cBusy = false;
-      const cruiseStep = async (S, last) => {
-        if (!(M.checks && M.checks.cruise) || !elm || cBusy || last.mph == null) return;
-        const steady = last.mph >= 45 && last.mph <= 62 && (last.rpm == null || last.rpm < 2300);
-        const closeWin = async () => {
-          cBusy = true; const mis = await OBD.readMisfires(elm); cBusy = false;
-          const part = S.filter((x) => x.t >= cBase.t && x.mph != null);
-          const avgOf = (k) => { const v = part.filter((x) => x[k] != null).map((x) => x[k]); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null; };
-          const w = { t0: new Date(cBase.t).toISOString(), secs: Math.round((last.t - cBase.t) / 1000), mph: avgOf('mph'), rpm: avgOf('rpm'), load: avgOf('load'), d: M.checks.cruiseDelta(cBase.mis, mis), start: cBase.mis, end: mis };
-          if (w.d) { M.checks.addCruise(rec, w); connLog('Cruise misfire check: ' + w.secs + ' s at ' + w.mph + ' mph, ' + (w.d.filter((x) => x.n).map((x) => 'cyl ' + x.cyl + ' +' + x.n).join(', ') || 'no misfires')); }
-          cBase = null;
-        };
-        if (steady) {
-          cSince = cSince || last.t;
-          if (!cBase && last.t - cSince > 5000) { cBusy = true; const mis = await OBD.readMisfires(elm); cBusy = false; if (mis) cBase = { t: Date.now(), mis }; else cSince = Infinity; }
-          else if (cBase && last.t - cBase.t > 20000) { await closeWin(); cSince = last.t; }
-        } else { if (cBase && last.t - cBase.t > 8000) await closeWin(); cBase = null; cSince = 0; }
+      // Misfire watch (Auction checks; Jonathan, Dec 30: "i'd like the 20 second check to just keep running in the
+      // background"). Each cylinder's misfire counter (Mode 06, this trip) is read once the truck is moving and then
+      // every 15 s while it moves, for the whole drive, with or without the idle test. Each reading is kept with the
+      // speed and RPM between it and the last one, so a misfire he feels shows which cylinder, how often, and where.
+      // A stop closes the stretch (idle time isn't counted as driving). Each read pauses the live readings 1-2 s.
+      // How quickly a truck updates these counts isn't known yet: untested on a real truck.
+      let mBase = null, mBusy = false, mOff = false;
+      const misStep = async (S, last, final) => {
+        if (!(M.quietDrive && M.checks && M.checks.cruise) || !elm || mBusy || mOff || !last || last.mph == null) return;
+        const moving = last.mph >= 5;
+        if (!mBase) {
+          if (!moving || final) return;
+          mBusy = true; const mis = await OBD.readMisfires(elm); mBusy = false;
+          if (mis) mBase = { t: Date.now(), mis }; else { mOff = true; connLog('Misfire check: this truck doesn\u2019t share per-cylinder misfire counts'); }
+          return;
+        }
+        const age = Date.now() - mBase.t;
+        if (!moving && !final && age < 5000) { mBase = null; return; }
+        if (!(final || !moving || age >= 15000)) return;
+        if (final && age < 5000) return;
+        mBusy = true; const mis = await OBD.readMisfires(elm); mBusy = false;
+        if (!mis) { mBase = null; return; }
+        const part = S.filter((x) => x.t >= mBase.t - 500 && x.mph != null);
+        const vals = (k) => part.filter((x) => x[k] != null).map((x) => x[k]);
+        const avg = (v) => v.length ? Math.round(v.reduce((x, y) => x + y, 0) / v.length) : null;
+        const mphs = vals('mph'), rpms = vals('rpm');
+        const steadyN = part.filter((x) => x.mph >= 45 && x.mph <= 62 && (x.rpm == null || x.rpm < 2300)).length;
+        const w = { t0: new Date(mBase.t).toISOString(), secs: Math.round((Date.now() - mBase.t) / 1000), mph: avg(mphs), mphMin: mphs.length ? Math.round(Math.min(...mphs)) : null, mphMax: mphs.length ? Math.round(Math.max(...mphs)) : null,
+          rpm: avg(rpms), rpmMax: rpms.length ? Math.round(Math.max(...rpms)) : null, load: avg(vals('load')), steady: part.length > 0 && steadyN / part.length >= 0.8, d: M.checks.cruiseDelta(mBase.mis, mis), start: mBase.mis, end: mis };
+        mBase = moving && !final ? { t: Date.now(), mis } : null;
+        if (!w.d) return;
+        M.checks.addCruise(rec, w);
+        const hit = w.d.filter((x) => x.n);
+        connLog('Misfire check: ' + w.secs + ' s at ' + (w.mphMax - w.mphMin > 10 ? w.mphMin + '-' + w.mphMax : w.mph) + ' mph, ' + (w.rpm != null ? w.rpm + ' RPM, ' : '') + (hit.map((x) => 'cyl ' + x.cyl + ' +' + x.n).join(', ') || 'no misfires'));
+        if (hit.length && rec.driveAssessment && current === rec && lastDrive && lastDrive.id === rec.id) { assessDriveNow(); renderCall(); }
       };
       const between = async (S) => {
         const last = S[S.length - 1];
-        if (last) await cruiseStep(S, last);
-        // Finished on enough, still rolling at speed: wait for a cruise stretch (or for it to slow under 40) before ending
-        if (enough && last && last.mph != null && driveAbort && (last.mph < 40 || !(M.checks && M.checks.cruise) || ((rec.auctionChecks || {}).cruise || []).length > cruiseAtPull)) { driveAbort.abort(); return; }
+        if (last) await misStep(S, last);
         // Recheck once it slows under 25 mph, or (Auction) 5 seconds after the pull, so a quick 0-45 that keeps rolling still finishes
         if (!recheck || !elm || !last || last.mph == null) return;
         if (last.mph > 25 && !(M.autoSteps && M.holdCall && pullAt && last.t - pullAt > 5000)) return;
@@ -1306,7 +1321,15 @@
         // Auction: a hard pull and the code and misfire recheck after it is all the drive needs, so it finishes here
         // (Jonathan, Dec 30: "when it has enough for the test drive it should it just complete"). Before, it waited
         // until the truck sat stopped for driveSettleSecs (25 s) or the engine went off.
-        if (M.autoSteps && M.holdCall && rec.hardRuns > 0 && driveAbort) { enough = { r: rr, aft }; cruiseAtPull = ((rec.auctionChecks || {}).cruise || []).length; if (last.mph < 40 || !(M.checks && M.checks.cruise)) driveAbort.abort(); }
+        // Dec 30 (later): he keeps driving to feel for a misfire, so the drive no longer ends here while the truck moves.
+        // The call shows and "Test drive done." is said now; the misfire watch carries on until he stops (6 s), turns
+        // the engine off or taps End. A stop ends it; rolling again carries on the same drive.
+        if (M.autoSteps && M.holdCall && rec.hardRuns > 0 && driveAbort) {
+          enough = { r: rr, aft }; liveTop(null);
+          if (M.quietDrive && M.checks && M.checks.cruise && !mOff) stage(M.driveName, 'wait', 'Done \u00b7 still watching for misfires');
+          if (!rec.doneSaid) { rec.doneSaid = true; doneSignal(rec); }
+          if (!(M.quietDrive && M.checks && M.checks.cruise) || mOff) driveAbort.abort();
+        }
       };
       const turbo = !!(M.checks && M.checks.turbo && M.checks.turbo(rec)), sup = new Set(current.scan.supported || []);
       if (turbo && !rec.baroKpa && sup.has(0x33)) { const b = await OBD.readPid(elm, 0x33); if (b) rec.baroKpa = b[0]; }
@@ -1314,12 +1337,12 @@
         if (smp.mph != null) $('mphNow').textContent = Math.round(smp.mph);
         if (M.autoSteps && smp.mph != null) {
           peak = Math.max(peak, smp.mph);
-          if (peak >= 15 && smp.mph < 1) { stopAt = stopAt || smp.t; if (smp.t - stopAt > (M.driveSettleSecs || 6) * 1000 && driveAbort) driveAbort.abort(); } else stopAt = 0;
+          if (peak >= 15 && smp.mph < 1) { stopAt = stopAt || smp.t; if (smp.t - stopAt > (enough ? 6 : (M.driveSettleSecs || 6)) * 1000 && driveAbort) driveAbort.abort(); } else stopAt = 0;
           if (smp.rpm != null && smp.rpm < 200 && !(smp.mph >= 1)) { offAt = offAt || smp.t; if (smp.t - offAt > 4000 && driveAbort) driveAbort.abort(); } else offAt = 0;   // engine off
           // Idle test not done yet and it's sitting at a stop, engine idling: pause the drive and run it (Dec 30: "Should
           // it recognize I'm idle and run the idle test?"). The drive keeps what it has and carries on when it rolls.
           if (smp.coolantF != null) coolF = smp.coolantF;
-          if (M.holdCall && !rec.idleAssessment && smp.mph < 1 && smp.rpm > 400 && smp.rpm < (coolF != null && coolF < 160 ? 1400 : 1200)) { idleAt = idleAt || smp.t; if (smp.t - idleAt > 4000 && driveAbort && !enough) { idleNext = true; driveAbort.abort(); } } else idleAt = 0;
+          if (M.holdCall && !rec.idleAssessment && smp.mph < 1 && smp.rpm > 400 && smp.rpm < (coolF != null && coolF < 160 ? 1400 : 1200)) { idleAt = idleAt || smp.t; if (smp.t - idleAt > 4000 && driveAbort) { idleNext = true; driveAbort.abort(); } } else idleAt = 0;
         }
         if (M.holdCall && smp.mph != null) {
           if (smp.mph < M.hardFromMph) { lowAt = smp.t; armed = true; }
@@ -1344,6 +1367,7 @@
         return;
       }
       if (turbo) boostOf(rec, r.samples);
+      if (last) await misStep(r.samples, last, true);   // closes the last stretch
       // Finished on enough (hard pull + recheck just now): those codes are the after-drive read
       let aft = enough && enough.aft;
       if (!aft) {
@@ -1363,7 +1387,7 @@
       if (wake) try { wake.release(); } catch (e) {}
       busy = false; driving = false; if (endedByHand) { rec.handEnded = true; resumeUntil = Date.now() + 20000; setTimeout(() => { if (!busy) stageNow(); }, 20500); }
       setPill(); show($('driveLive'), false); show($('driveBtn')); $('driveBtn').textContent = 'Record another ' + M.driveName.toLowerCase(); liveTop(null); if (!idleNext) stageNow();
-      if (finished && current === rec) doneSignal(rec);
+      if (finished && current === rec && !rec.doneSaid) { rec.doneSaid = true; doneSignal(rec); }
       if (idleNext && current === rec && elm) { connLog('Stopped and idling mid-drive: running the idle test'); setTimeout(() => runIdle(idleSecs(), { atStop: true }), 0); }
     }
   }
@@ -1383,7 +1407,7 @@
     const c = isBid() ? theCall(rec) : null;
     lastSaid = ''; clearTimeout(sayTimer);
     say(M.driveName + ' done.' + (c && c.held ? ' No hard pull was recorded, so no call yet.' : ''));
-    if (c && !c.held) setTimeout(() => sayCall(theCall(rec), true), 1800);
+    if (c && !c.held) setTimeout(() => sayCall(theCall(rec), true, true), 1800);
   }
 
   /* ---------- estimate / recon cost ---------- */
