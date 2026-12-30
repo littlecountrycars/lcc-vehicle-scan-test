@@ -914,8 +914,8 @@
   }
   function syncSay() { const on = per().speak; $('sayBtn').setAttribute('aria-pressed', on ? 'true' : 'false'); }
   let sayTimer = null;
-  function sayCall(c, now) {
-    if (!M.readOut || !per().speak || busy || c.held) return;
+  function sayCall(c, now, evenBusy) {   // evenBusy: the drive's done signal, said while the misfire watch still runs
+    if (!M.readOut || !per().speak || (busy && !evenBusy) || c.held) return;
     const reasons = c.flags.slice().sort((a, b) => (a.sev === 'hard' ? 0 : 1) - (b.sev === 'hard' ? 0 : 1)).slice(0, 2).map((f) => f.title.replace(/\(.*?\)/g, ''));
     const bid = c.mb ? (c.mb.bid > 0 ? 'Max bid ' + money(c.mb.bid) + '.' : 'No max bid.') : '';
     const text = [c.word + '.', reasons.join('. ') + (reasons.length ? '.' : ''), bid].filter(Boolean).join(' ');
@@ -1407,7 +1407,7 @@
     const c = isBid() ? theCall(rec) : null;
     lastSaid = ''; clearTimeout(sayTimer);
     say(M.driveName + ' done.' + (c && c.held ? ' No hard pull was recorded, so no call yet.' : ''));
-    if (c && !c.held) setTimeout(() => sayCall(theCall(rec), true), 1800);
+    if (c && !c.held) setTimeout(() => sayCall(theCall(rec), true, true), 1800);
   }
 
   /* ---------- estimate / recon cost ---------- */
