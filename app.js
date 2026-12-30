@@ -570,6 +570,21 @@
     return rows;
   }
   const tOf = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); };
+  function clearedInfo(rec) {
+    const s = (rec && rec.scan) || {}, st = s.status, parts = [];
+    const mi = s.distSinceClearMi, wu = s.warmupsSinceClear, min = s.minutesSinceClear;
+    if (mi != null) parts.push(Math.round(mi).toLocaleString() + ' mile' + (Math.round(mi) === 1 ? '' : 's'));
+    if (wu != null) parts.push(wu + ' warm-up' + (wu === 1 ? '' : 's'));
+    if (min != null) parts.push((min < 120 ? min + ' minute' + (min === 1 ? '' : 's') : Math.round(min / 60).toLocaleString() + ' hours') + ' of engine time');
+    const recent = (mi != null && mi < 60) || (wu != null && wu < 5);
+    const notDone = st ? (st.monitors || []).filter((m) => !m.complete).map((m) => m.name) : [];
+    const kept = (s.permanent || []).filter((c) => !(s.stored || []).includes(c) && !(s.pending || []).includes(c));
+    let text = parts.length ? 'Codes cleared ' + parts[0] + ' ago' + (parts.length > 1 ? ' (' + parts.slice(1).join(', ') + ')' : '') + '.' : 'When codes were last cleared: this vehicle doesn\u2019t report it.';
+    if (mi != null && mi >= 40700) text = 'Codes last cleared over 40,000 miles ago (the most the truck counts).';
+    if (notDone.length) text += ' Self-tests not done since: ' + notDone.join(', ') + '.';
+    if (kept.length) text += ' Cleared, but the vehicle still remembers: ' + kept.join(', ') + '.';
+    return { text, recent, kept, notDone };
+  }
   function renderCodeBox() {
     if (!current || !M.codesOnTop) return;
     const rec = current, s = rec.scan || {}, st = s.status, rows = codeRows(rec), flags = isBid() ? redFlags(rec) : [];
@@ -588,6 +603,10 @@
     else if (!rows.length) notes.push('No codes read. Stored, pending and permanent all came back empty.');
     if (s.modules && s.modules.note) notes.push('Other modules not read: ' + s.modules.note);
     $('callCodesNone').textContent = notes.join(' ');
+    // When codes were last cleared, as far as the truck reports it (Jonathan, Dec 30: "Cleared codes need to show as
+    // well, and when they were cleared"). Erased codes can't be read back; permanent codes and unfinished self-tests can.
+    const cl = clearedInfo(rec), cel = $('clearLine');
+    cel.textContent = cl.text; cel.className = 'clearline' + (cl.recent ? ' recent' : '');
     // The rows: red flags first, then what's listed, then background codes
     const rank = { hard: 0, soft: 1, listed: 2, quiet: 3 }, ul = $('codeRows'); ul.textContent = '';
     rows.map((r) => {
@@ -600,7 +619,8 @@
       const top = document.createElement('div'); top.className = 'top';
       const c = document.createElement('span'); c.className = 'code'; c.textContent = r.code;
       const w = document.createElement('span'); w.className = 'st';
-      w.textContent = (r.afterDrive ? 'New after drive: ' : '') + r.st.map((x) => ST_WORD[x] || x).join(' + ') + (r.engine && st && !st.mil && r.st.includes('stored') ? ', light off' : '');
+      const keptOnly = r.engine && r.st.length === 1 && r.st[0] === 'permanent';
+      w.textContent = keptOnly ? 'Cleared, but the vehicle still remembers it' : (r.afterDrive ? 'New after drive: ' : '') + r.st.map((x) => ST_WORD[x] || x).join(' + ') + (r.engine && st && !st.mil && r.st.includes('stored') ? ', light off' : '');
       const what1 = document.createElement('span'); what1.className = 'what';
       what1.textContent = r.engine ? OBD.describeCode(r.code) : (r.module + (/computer$/i.test(r.module) ? '' : ' module') + ': ' + OBD.describeCode(r.base || r.code));
       top.append(c, w, what1);
@@ -616,14 +636,14 @@
     });
     // Who sent the engine codes, said once when it's the same computer for all of them
     const engs = rows.filter((r) => r.engine), senders = [...new Set(engs.map((r) => r.computer || ''))];
-    const sentLine = engs.length && senders.length === 1 && senders[0] ? 'Engine codes sent by the ' + senders[0].toLowerCase() + '. Tap a code for more.' : rows.length ? 'Tap a code for more.' : '';
+    const sentLine = engs.length && senders.length === 1 && senders[0] ? 'Sent by the ' + senders[0].toLowerCase() + '.' : '';
     show(ul, rows.length > 0);
     const unknown = rows.some((r) => r.engine && !r.computer);
-    $('codeWhoNote').textContent = unknown ? 'Which computer sent ' + (engs.length > 1 ? 'the engine codes' : 'this code') + ' wasn\u2019t recorded on this read. Tap a code for more.' : sentLine;
+    $('codeWhoNote').textContent = unknown ? 'Which computer sent ' + (engs.length > 1 ? 'the engine codes' : 'this code') + ' wasn\u2019t recorded.' : sentLine;
     show($('codeWhoNote'), !!$('codeWhoNote').textContent);
     // Proof: the truck's raw replies and when they came in, kept with this scan
     const box = $('proofBox'), raws = [];
-    const NAME = { '0101': 'Check engine light and code count (01 01)', '03': 'Stored codes (03)', '07': 'Pending codes (07)', '0A': 'Permanent codes (0A)' };
+    const NAME = { '0130': 'Warm-ups since codes cleared (01 30)', '0131': 'Distance since codes cleared, km (01 31)', '014E': 'Engine minutes since codes cleared (01 4E)', '0101': 'Check engine light and code count (01 01)', '03': 'Stored codes (03)', '07': 'Pending codes (07)', '0A': 'Permanent codes (0A)' };
     (s.raw || []).forEach((x) => raws.push([NAME[x.cmd] || x.cmd, x]));
     ((s.codeWho && s.codeWho.raw) || []).forEach((x) => raws.push([(NAME[x.cmd] || x.cmd) + ', read again with the sender\u2019s address', x]));
     ((rec.afterRead && rec.afterRead.raw) || []).forEach((x) => raws.push([(NAME[x.cmd] || x.cmd) + ', after the drive', x]));
@@ -633,7 +653,7 @@
     if (raws.length) {
       p('Read ' + new Date(s.at).toLocaleDateString() + (s.adapter ? ' with the ' + s.adapter + ' scanner' : '') + (s.protocol ? ', protocol ' + s.protocol : '') + '.');
       raws.forEach(([label, x]) => { const b = document.createElement('b'); b.textContent = (x.at ? tOf(x.at) + '  ' : '') + label; box.appendChild(b); p(x.reply || ('No reply: ' + (x.error || 'nothing came back')), true); });
-      p('How to read it: a reply starts 43 (stored), 47 (pending) or 4A (permanent). On most trucks the next byte is how many codes, then two bytes per code: 00 16 is P0016, 01 71 is P0171. NO DATA means none.');
+      p('How to read it: 41 30 XX is warm-ups (XX in hex), 41 31 XX YY is kilometers (XX \u00d7 256 + YY), 41 4E XX YY is minutes. A reply starts 43 (stored), 47 (pending) or 4A (permanent). On most trucks the next byte is how many codes, then two bytes per code: 00 16 is P0016, 01 71 is P0171. NO DATA means none.');
     } else p('This scan was read before the app kept the truck\u2019s raw reply. Read the vehicle again to see it.');
     show($('proofBtn'));
     if (box.dataset.rec !== rec.id) { box.dataset.rec = rec.id; $('proofBtn').setAttribute('aria-expanded', 'false'); $('proofBtn').textContent = 'Show what the truck sent'; }
@@ -671,7 +691,7 @@
     add('Battery', r.voltage != null ? r.voltage.toFixed(1) + ' V' : null);
     add('Engine', r.engineRunning == null ? null : r.engineRunning ? 'Running, ' + Math.round(r.rpm) + ' RPM' : 'Off (key on)');
     add('Coolant', r.coolantF != null ? r.coolantF + '\u00b0F' : null);
-    add('Since codes cleared', r.distSinceClearMi != null ? fmtMi(r.distSinceClearMi) + (r.warmupsSinceClear != null ? ', ' + r.warmupsSinceClear + ' warm-ups' : '') : null, true);
+    if (!(M.codesOnTop && M.codesInCall && M.compact && picked())) add('Since codes cleared', r.distSinceClearMi != null ? fmtMi(r.distSinceClearMi) + (r.warmupsSinceClear != null ? ', ' + r.warmupsSinceClear + ' warm-ups' : '') : null, true);
     add('Driven with light on', r.milDistanceMi ? fmtMi(r.milDistanceMi) : null);
     add('Computer odometer', r.odometerMi ? fmtMi(r.odometerMi) : null);
     add('Fuel level', r.fuelPct != null ? r.fuelPct + '%' : null);
