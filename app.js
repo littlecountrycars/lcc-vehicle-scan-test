@@ -737,8 +737,8 @@
 
   /* ---------- steps that start by themselves (modes with autoSteps) ----------
      While nothing runs, read speed and RPM every second or so. Engine running and standing still for 3 reads:
-     the idle check starts. Rolling at 5 mph or more: the drive starts, and it ends by itself once the truck has
-     been over 15 mph and then sits stopped for 6 seconds. The buttons stay for a rerun or a manual start. */
+     the idle check starts. Rolling at 5 mph or more: the drive starts. Auction: it finishes by itself after a hard
+     pull and the code recheck that follows; otherwise once the truck has been over 15 mph and then sits stopped. The buttons stay for a rerun or a manual start. */
   let watching = false;
   async function watchSteps() {
     if (watching || !M.autoSteps) return; watching = true;
@@ -751,8 +751,8 @@
         if (busy || current !== rec) continue;
         if (v.rpm == null && v.mph == null) { if (++blind >= 6 && !autoBlind) { autoBlind = true; connLog('Truck isn\u2019t sharing RPM or speed: showing the start buttons'); stageNow(); } continue; }
         blind = 0;
-        if (!rec.idleAssessment && !rec.driveAssessment && !(v.mph >= 5)) stage(v.rpm > 400 ? 'Engine running: idle check starting' : 'Start the truck', 'act', v.rpm > 400 ? Math.round(v.rpm) + ' RPM in park. Foot off the gas, A/C off.' : 'The idle check starts by itself once it\u2019s running in park.');
-        if (v.mph != null && v.mph >= 5) { startDrive({ auto: true }); still = 0; continue; }
+        if (!rec.idleAssessment && !rec.driveAssessment && !(v.mph >= 5)) stage(v.rpm > 400 ? 'Running idle test' : 'Start the truck', v.rpm > 400 ? 'wait' : 'act', v.rpm > 400 ? '' : 'The idle check starts by itself once it\u2019s running in park.');
+        if (v.mph != null && v.mph >= 5 && !(rec.driveAssessment && rec.hardRuns > 0)) { startDrive({ auto: true }); still = 0; continue; }
         if (v.rpm > 400 && (v.mph == null || v.mph < 1) && !rec.idleAssessment && !rec.driveAssessment) { if (++still >= 3) { still = 0; runIdle(idleSecs()); } }
         else still = 0;
       }
@@ -952,7 +952,7 @@
     if (busy) return;
     const running = current.scan && current.scan.engineRunning;
     if (current.driveAssessment) { const c = isBid() ? theCall(current) : null;
-      if (c && c.held) stage('Needs a hard pull', 'act', 'From a stop to ' + M.hardToMph + '+ mph. It picks up by itself when you roll.');
+      if (c && c.held) stage('Done: not tested under load', 'wait', 'No hard pull from a stop to ' + M.hardToMph + '+ mph was recorded, so no call yet. Rolling again picks it up.');
       else stage(c ? 'Done: ' + c.word : 'Done', c && c.level === 'good' ? 'ready' : 'wait', c ? c.why : ''); }
     else if (current.idleAssessment) stage('Ready for ' + M.driveName.toLowerCase(), 'ready', M.autoSteps ? 'Just drive: it starts recording when you roll.' : 'Tap Start ' + M.driveName.toLowerCase() + ' before you roll.');
     else if (current.crankAssessment || running) stage(M.autoSteps ? 'In park: idle check starts by itself' : 'Engine running: run the idle check', 'act', 'Foot off the gas, A/C off.');
@@ -1043,11 +1043,12 @@
     if (current.demo) OBD.DEMO_TRUCK.demoRunning = true;
     const pts = [];
     try {
-      if (M.checks && M.checks.beforeIdle) { stage('Idling: don\u2019t touch the gas', 'wait', 'Reading each cylinder\u2019s misfire counter\u2026'); await M.checks.beforeIdle(current, { elm, OBD }); }
+      // Jonathan, Dec 30: "running idle test and test drive are plenty": one status line per step, no instructions
+      if (M.checks && M.checks.beforeIdle) { stage('Running idle test', 'wait', ''); await M.checks.beforeIdle(current, { elm, OBD }); }
       const r = await OBD.idleCheck(elm, {
         seconds, supported: current.scan.supported, stopIfMoving: !!(M.autoSteps && !current.demo),
         onSample: (rpm, frac) => { pts.push(rpm); $('rpmNow').textContent = Math.round(rpm); $('idleBar').style.width = Math.min(100, frac * 100) + '%'; drawSpark(pts);
-          stage('Idling: don\u2019t touch the gas', 'wait', Math.max(0, Math.ceil(seconds * (1 - frac))) + ' s left \u00b7 ' + Math.round(rpm) + ' RPM'); }
+          stage('Running idle test', 'wait', Math.max(0, Math.ceil(seconds * (1 - frac))) + ' s left'); }
       });
       if (r.lost) throw new Error('SCANNER_LOST');
       if (M.checks && M.checks.afterIdle) M.checks.afterIdle(current, r);
@@ -1110,14 +1111,14 @@
     // Rolling again after the drive settled: carry on the same drive (Auction: the whole outing is one drive)
     const prev = auto && M.autoSteps && lastDrive && lastDrive.id === rec.id && lastDrive.r ? lastDrive.r : null, prevS = prev ? prev.samples : [];
     let peak = prevS.reduce((x, s) => Math.max(x, s.mph || 0), 0), stopAt = 0, offAt = 0;   // auto end: over 15 mph, then stopped (6 s, or Auction's driveSettleSecs), or the engine off
-    let lowAt = 0, armed = true, recheck = false;   // hard pull: from under hardFromMph to hardToMph within hardSecs
+    let lowAt = 0, armed = true, recheck = false, enough = null;   // hard pull: from under hardFromMph to hardToMph within hardSecs
     busy = true; setPill(); show($('driveBtn'), false); show($('driveLive')); show($('driveResult'), false);
     let wake = null; try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
     if (current.demo) { OBD.DEMO_TRUCK.demoRunning = true; OBD.DEMO_TRUCK.driveAt = Date.now(); }
     driveAbort = new AbortController();
-    const t0 = Date.now(); let miles = 0, last = null;
+    const t0 = Date.now(); let miles = 0, last = null, finished = false;
     try {
-      stage('Driving: hands off the phone', 'wait', 'Firmly from a stop to 35\u201345 mph, then stop.' + (M.autoSteps ? ' It ends by itself when you stop.' : ' Tap End when stopped.'));
+      stage(M.driveName, 'wait', '');
       const t0iso = prev ? prev.start : new Date().toISOString();
       // After each hard pull, once it slows under 25 mph: codes (pending too) and each cylinder's misfire count again,
       // and the call updates while still driving
@@ -1131,7 +1132,10 @@
         if (M.checks && M.checks.afterDrive && elm) await M.checks.afterDrive(rec, rr, { elm, OBD });
         if (current !== rec) return;
         rec.driveFelt = rec.driveFelt || null; lastDrive = { id: rec.id, r: rr, aft }; assessDriveNow(); renderCall();
-        stage('Driving: ' + theCall(rec).word, 'wait', 'Codes and misfires rechecked after the hard pull.');
+        // Auction: a hard pull and the code and misfire recheck after it is all the drive needs, so it finishes here
+        // (Jonathan, Dec 30: "when it has enough for the test drive it should it just complete"). Before, it waited
+        // until the truck sat stopped for driveSettleSecs (25 s) or the engine went off.
+        if (M.autoSteps && M.holdCall && rec.hardRuns > 0 && driveAbort) { enough = { r: rr, aft }; driveAbort.abort(); }
       };
       const r = await OBD.driveLog(elm, { signal: driveAbort.signal, supported: current.scan.supported, between, extras: M.checks && M.checks.driveExtras ? M.checks.driveExtras(current, OBD) : [], onSample: (smp) => {
         if (smp.mph != null) $('mphNow').textContent = Math.round(smp.mph);
@@ -1145,7 +1149,7 @@
           else if (armed && lowAt && smp.mph >= M.hardToMph && smp.t - lowAt <= M.hardSecs * 1000) {
             armed = false; rec.hardRuns = (rec.hardRuns || 0) + 1; recheck = true;
             connLog('Hard pull ' + rec.hardRuns + ': ' + Math.round(smp.mph) + ' mph in ' + Math.round((smp.t - lowAt) / 1000) + ' s');
-            stage('Hard pull recorded', 'wait', 'It rechecks codes and misfires when you slow down.');
+            stage(M.driveName, 'wait', 'Hard pull recorded');
           }
         }
         if (smp.rpm != null) $('driveRpm').textContent = Math.round(smp.rpm);
@@ -1162,20 +1166,34 @@
         connLog('Drive kept with ' + r.samples.length + ' readings after the scanner dropped');
         return;
       }
-      $('driveSoFar').textContent = 'Checking for new codes\u2026';
-      stage('Park it: checking for new codes', 'wait', 'Leave it running for a few seconds.');
-      const aft = await OBD.afterDrive(elm);
-      current.afterRead = { at: new Date().toISOString(), stored: aft.stored, pending: aft.pending, raw: aft.raw };
+      // Finished on enough (hard pull + recheck just now): those codes are the after-drive read
+      let aft = enough && enough.aft;
+      if (!aft) {
+        $('driveSoFar').textContent = 'Checking for new codes\u2026';
+        stage(M.driveName, 'wait', M.stages ? 'Checking for new codes' : '');
+        aft = await OBD.afterDrive(elm);
+        current.afterRead = { at: new Date().toISOString(), stored: aft.stored, pending: aft.pending, raw: aft.raw };
+      }
       if (M.checks && M.checks.afterDrive) await M.checks.afterDrive(current, r, { elm, OBD });
       if (!prev) current.driveFelt = null;
       lastDrive = { id: current.id, r, aft };
       assessDriveNow();
+      if (M.autoSteps && M.stages) finished = true;
     } catch (e) {
       err($('scanErr'), !transport ? 'The scanner dropped during the ' + M.driveName.toLowerCase() + '. What it recorded is kept.' : M.driveName + ' stopped: ' + ((e && e.message) || 'unknown error'));
     } finally {
       if (wake) try { wake.release(); } catch (e) {}
       busy = false; setPill(); show($('driveLive'), false); show($('driveBtn')); $('driveBtn').textContent = 'Record another ' + M.driveName.toLowerCase(); stageNow();
+      if (finished && current === rec) doneSignal(rec);
     }
+  }
+  // One clear "done" so he doesn't have to look: a buzz, and with read-out on, the words and then the call
+  function doneSignal(rec) {
+    try { if (navigator.vibrate) navigator.vibrate([150, 80, 150]); } catch (e) {}
+    const c = isBid() ? theCall(rec) : null;
+    lastSaid = ''; clearTimeout(sayTimer);
+    say(M.driveName + ' done.' + (c && c.held ? ' No hard pull was recorded, so no call yet.' : ''));
+    if (c && !c.held) setTimeout(() => sayCall(theCall(rec), true), 1800);
   }
 
   /* ---------- estimate / recon cost ---------- */

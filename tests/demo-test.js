@@ -361,10 +361,19 @@ async function handsFree(browser, base) {
       return port;
     };
     window.__ports = [mk()];
+    // What the bottom bar showed and what was read out, for the "quiet while it works" checks (Dec 30)
+    window.__stages = []; window.__said = [];
+    Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: { speak(u) { window.__said.push(u.text); }, cancel() {} } });
+    document.addEventListener('DOMContentLoaded', () => {
+      const el = document.getElementById('stageText'), sub = document.getElementById('stageSub');
+      new MutationObserver(() => { const t = el.textContent + ' | ' + sub.textContent; if (window.__stages[window.__stages.length - 1] !== t) window.__stages.push(t); })
+        .observe(document.getElementById('stageBar'), { subtree: true, childList: true, characterData: true });
+    });
     Object.defineProperty(navigator, 'serial', { configurable: true, value: { getPorts: async () => window.__ports, requestPort: async () => window.__ports[0], addEventListener() {} } });
   });
   await page.goto(base + 'tests/blank.html');
-  await page.evaluate(() => { localStorage.setItem('lccVS.mode', JSON.stringify('auction')); localStorage.setItem('lccVS.lastTransport', JSON.stringify('serial')); });
+  await page.evaluate(() => { localStorage.setItem('lccVS.mode', JSON.stringify('auction')); localStorage.setItem('lccVS.lastTransport', JSON.stringify('serial'));
+    localStorage.setItem('lccVS.settings', JSON.stringify({ per: { auction: { speak: true } } })); });
   await page.goto(base);
   await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 }).catch(() => {});
   if (!(await page.isVisible('#resultCard'))) { console.log('       connection log:\n' + (await page.textContent('#connLog')).split('\n').slice(-25).map((l) => '         ' + l).join('\n') + '\n       connect message: ' + await page.textContent('#connectMsg') + '\n       errors: ' + errors.join(' | ')); }
@@ -382,12 +391,19 @@ async function handsFree(browser, base) {
   await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = Date.now(); });
   await page.waitForFunction(() => /Hard pull/.test(document.querySelector('#stageText').textContent) || /hard pull/i.test(document.querySelector('#connLog').textContent), null, { timeout: 40000 }).catch(() => {});
   ok(/Hard pull 1/.test(await page.textContent('#connLog')), 'drive started by itself and recorded a hard pull: ' + ((await page.textContent('#connLog')).match(/Hard pull 1[^\n]*/) || [''])[0]);
-  await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = 0; });   // slows to a stop
-  await page.waitForFunction(() => document.querySelector('#callWord').textContent !== 'Not yet', null, { timeout: 30000 }).catch(() => {});
-  ok((await page.textContent('#callWord')) !== 'Not yet', 'after the hard pull and the slow-down, codes and misfires rechecked and the call shows while still driving: ' + await page.textContent('#callWord'));
+  await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = 0; });   // slows down
+  const slowAt = Date.now();
   await page.waitForFunction(() => /^Done/.test(document.querySelector('#stageText').textContent), null, { timeout: 45000 }).catch(() => {});
-  ok(/^Done/.test(await page.textContent('#stageText')), 'stopped long enough: the drive settles by itself: ' + await page.textContent('#stageText'));
-  // Rolls again, and the scanner is unplugged mid-drive
+  const doneIn = Math.round((Date.now() - slowAt) / 1000);
+  ok(/^Done/.test(await page.textContent('#stageText')) && doneIn < 20, 'the drive finishes by itself once it has the hard pull and the recheck, without sitting stopped 25 s (' + doneIn + ' s): ' + await page.textContent('#stageText'));
+  ok((await page.textContent('#callWord')) !== 'Not yet', 'codes and misfires rechecked after the hard pull, and the call shows: ' + await page.textContent('#callWord'));
+  await page.waitForTimeout(2500);
+  const st = await page.evaluate(() => window.__stages), said = await page.evaluate(() => window.__said);
+  ok(!st.concat(said).some((t) => /phone|hands off|don.t touch|foot off/i.test(t)), 'nothing tells him to put the phone down or what to do with his hands or feet');
+  const working = st.slice(st.findIndex((t) => /^Running idle test/.test(t)), st.findIndex((t) => /^Done/.test(t))).map((t) => t.split(' | ')[0]);
+  ok(working.length && working.every((t) => /^(Running idle test|Ready for test drive|Test drive)$/.test(t)), 'while it works the bar only says "Running idle test" and "Test drive": ' + [...new Set(working)].join(', '));
+  ok(said.includes('Test drive done.') && said.some((t) => /^(Bid|Caution|Walk away)\./.test(t)), 'one spoken "Test drive done." and then the call: ' + said.slice(-3).join(' / '));
+  // Rolls back to the lane: the finished drive doesn't start again. Then the scanner is unplugged
   await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = Date.now(); });
   await page.waitForTimeout(6000);
   await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = 0; window.__port0 = window.__ports[0]; window.__absent = true; window.__ports[0].kill(); });

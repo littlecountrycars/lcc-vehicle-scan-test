@@ -20,7 +20,7 @@
 
   lane: true,
   driveName: 'Test drive',
-  driveIntro: 'No buttons: it records by itself from the moment you roll until you park. Don\u2019t touch the phone while moving. Give it at least one hard pull from a stop to 40+ mph, the way you run the track.',
+  driveIntro: 'No buttons: it records by itself when you roll, and finishes by itself once it has a hard pull from a stop to 40+ mph and has rechecked codes and misfires after it.',
 
   money: 'bid',
   estimateName: 'Estimated recon',
