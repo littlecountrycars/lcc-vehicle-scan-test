@@ -588,9 +588,9 @@ async function codesTop(browser, base) {
   await page.waitForTimeout(300);
   ok(await page.$eval('#callCard', (e) => e.firstElementChild.classList.contains('call') && document.getElementById('callWhy').nextElementSibling.id === 'callCodes') && await page.isVisible('#callCodes'),
     'the call banner comes first, the codes right under it (Dec 30: "top should show green/yellow/red, then right underneath are the codes")');
-  ok(await page.evaluate(() => { const li = [...document.querySelectorAll('#codeRows li')].pop(), w = document.querySelector('#callCard .call'); window.scrollTo(0, 0);
-    return li && li.getBoundingClientRect().bottom <= window.innerHeight && w.querySelector('.calltools').getBoundingClientRect().top < w.querySelector('#callWord').getBoundingClientRect().bottom; }),
-    'on a 360 px phone the banner (with its camera and sound buttons on the same line) and all 5 codes fit without scrolling');
+  const fit = await page.evaluate(() => { window.scrollTo(0, 0); const li = [...document.querySelectorAll('#codeRows li')].pop(), w = document.querySelector('#callCard .call');
+    return { last: Math.round(li.getBoundingClientRect().bottom), screen: window.innerHeight, tools: Math.round(w.querySelector('.calltools').getBoundingClientRect().top), word: Math.round(document.getElementById('callWord').getBoundingClientRect().bottom) }; });
+  ok(fit.last <= fit.screen && fit.tools < fit.word, 'on a 360 px phone the banner (camera and sound on its line) and all 5 codes fit without scrolling: ' + JSON.stringify(fit));
   ok(/cam timing/.test(await page.textContent('#callReason')), 'the banner says why in a word: ' + await page.textContent('#callWord') + ': ' + await page.textContent('#callReason'));
   // Nothing runs off the side of the phone (Dec 30: the one-line code rows made the whole page wider than the screen)
   const wide = () => page.evaluate(() => { const w = document.documentElement.clientWidth, out = [];
