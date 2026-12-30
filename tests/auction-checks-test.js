@@ -82,5 +82,18 @@ const mini = { decoded: { year: '2012', make: 'MINI', model: 'Cooper', engine: '
 const ev = A.checks.evaluate(mini);
 ok(ev.items.some((i) => i.id === 'trans' && /manual/.test(i.title)) && !ev.items.some((i) => i.id === 'harsh'), 'manual: says so, no hard-shift question, no 6- or 10-speed guess');
 
+console.log('\nauction checks: misfires at cruise (limits are estimates)');
+const V = A.cruiseVerdictOf, win = (d, secs) => ({ secs: secs || 20, d: d.map((n, i) => ({ cyl: i + 1, n })) });
+ok(!V([]).checked && /not checked/.test(V([]).title), 'no steady 45-60 stretch: says it wasn\u2019t checked');
+ok(V([win([0, 0, 0, 1, 0, 0, 0, 0])]).level === 'good', 'one stray misfire on one cylinder: normal');
+let cv = V([win([0, 0, 0, 2, 0, 0, 0, 0]), win([0, 0, 0, 1, 0, 0, 1, 0])]);
+ok(cv.level === 'watch' && /cylinder 4 at cruise: likely coil or plug/.test(cv.title) && cv.flag && cv.flag.sev === 'soft', 'small but repeated rise on one cylinder: flagged, named, Caution: ' + cv.title);
+cv = V([win([0, 0, 6, 0, 0, 0, 0, 0])]);
+ok(cv.level === 'watch' && /cylinder 3/.test(cv.title), 'six on one cylinder in one stretch: flagged');
+ok(V([win([2, 1, 2, 1, 3, 2, 1, 2])]).level === 'good', 'a few spread across all cylinders: normal');
+ok(V([win([5, 0, 4, 0, 6, 0, 0, 0])]).level === 'watch' && /several/.test(V([win([5, 0, 4, 0, 6, 0, 0, 0])]).title), 'three cylinders up: several cylinders');
+const del = A.checks.cruiseDelta([{ cyl: 1, lastTrip: 10 }, { cyl: 2, lastTrip: 3 }], [{ cyl: 1, lastTrip: 14 }, { cyl: 2, lastTrip: 1 }]);
+ok(del[0].n === 4 && del[1].n === 1, 'counter change per cylinder; a counter that went down (engine restarted) counts from zero');
+
 if (require.main === module) { console.log(failed ? '\n' + failed + ' FAILED' : '\nall passed'); process.exit(failed ? 1 : 0); }
 module.exports = () => failed;

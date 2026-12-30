@@ -231,7 +231,37 @@
     return { level: 'watch', title: 'Injector on cylinder ' + v.c + ' likely (idle only)', detail: all + '. Misfires at idle and smooths out under load, fuel trims normal: most likely a sticking or dirty injector on that cylinder. Swap the coil first anyway; it\u2019s the cheap check.', recon: 'injector' };
   }
 
+  /* ---------- Misfires at cruise (Jonathan, Dec 30) ----------
+     The coil-pack misfire he knows by feel: a rumble at 45-60 mph on cruise or climbing a hill before the downshift,
+     RPM low and load high. Idle and a hard pull can miss it. The app reads each cylinder's misfire counter (Mode 06,
+     this trip's count) at the start and end of each steady 45-62 mph stretch and keeps the change per cylinder.
+     Noise limits below are ESTIMATES until real trucks confirm them: a healthy engine counts about zero at steady
+     cruise, so a cylinder counts as misfiring at cruise when it gains 4 or more over the stretches, or gains in two
+     separate stretches, and is at least 3x (+2) the median of the other cylinders. Speed and RPM come about 3-5 times a
+     second, far too slow to see a single misfire in the RPM, so only the counters can tell. */
+  function cruiseVerdict(wins) {
+    wins = (wins || []).filter((w) => w && w.d);
+    if (!wins.length) return { level: 'info', checked: false, title: 'Cruise misfires not checked', detail: 'Needs a steady 45\u201360 mph stretch for about 25 seconds (cruise, or a gentle hill), where a weak coil or plug shows.' };
+    const per = new Map();
+    for (const w of wins) for (const x of w.d) { if (x.n == null) continue; const p = per.get(x.cyl) || { cyl: x.cyl, n: 0, hits: 0 }; p.n += x.n; if (x.n > 0) p.hits++; per.set(x.cyl, p); }
+    const list = [...per.values()];
+    if (!list.length) return { level: 'info', checked: false, title: 'Cruise misfires not checked', detail: 'This truck didn\u2019t share per-cylinder misfire counts during the drive.' };
+    const secs = Math.round(wins.reduce((t, w) => t + (w.secs || 0), 0));
+    const bad = list.filter((p) => { const others = list.filter((o) => o !== p).map((o) => o.n).sort((a, b) => a - b), mid = others.length ? others[Math.floor(others.length / 2)] : 0;
+      return (p.n >= 4 || p.hits >= 2) && p.n >= 3 * mid + 2; }).sort((a, b) => b.n - a.n);
+    const line = (p) => 'cyl ' + p.cyl + ': ' + p.n + ' in ' + p.hits + ' of ' + wins.length + ' stretch' + (wins.length > 1 ? 'es' : '');
+    if (!bad.length) {
+      const any = list.reduce((t, p) => t + p.n, 0);
+      return { level: 'good', checked: true, title: 'No misfires at cruise', detail: secs + ' s at a steady 45\u201362 mph' + (any ? ', ' + any + ' misfires spread across all cylinders (normal)' : ', none counted') + '. Counts are estimates until real trucks confirm the limits.' };
+    }
+    if (bad.length >= 3) return { level: 'watch', checked: true, title: 'Misfires on several cylinders at cruise', detail: bad.map(line).join('; ') + '. Points to worn plugs or weak coils across the engine. Limits are estimates.',
+      flag: { sev: 'soft', title: 'Misfires at cruise on cylinders ' + bad.map((p) => p.cyl).join(', '), detail: bad.map(line).join('; ') } };
+    return { level: 'watch', checked: true, title: 'Misfire on cylinder ' + bad.map((p) => p.cyl).join(' and ') + ' at cruise: likely coil or plug', detail: bad.map(line).join('; ') + ' at a steady 45\u201362 mph (' + secs + ' s), other cylinders near zero. Under load at low RPM is where a weak coil or worn plug shows. Limits are estimates until real trucks confirm them.',
+      flag: { sev: 'soft', title: 'Misfire at cruise, cylinder ' + bad.map((p) => p.cyl).join(' and ') + ': likely coil or plug', detail: bad.map(line).join('; ') } };
+  }
+
   /* ---------- hooks the app calls ---------- */
+  A.cruiseVerdictOf = cruiseVerdict;   // for the plain-node test
   A.checks = {
     // Before the idle: first reading of the misfire counters
     async beforeIdle(rec, ctx) {
@@ -259,6 +289,11 @@
     },
     // Gear count for judging shift flares (a 10-speed gets more room); null when unknown, never a guess
     gears(rec) { const t = transInfo(rec); return t.gears; },
+    // The app reads the counters around each steady cruise stretch and keeps the change here
+    cruise: true,
+    addCruise(rec, w) { const k = rec.auctionChecks || (rec.auctionChecks = {}); (k.cruise || (k.cruise = [])).push(w); },
+    cruiseVerdict(rec) { return cruiseVerdict(((rec.auctionChecks || {}).cruise)); },
+    cruiseDelta: delta,
     turbo(rec) { return engineOf(rec).turbo === true; },
     answer(rec, id, value) { (rec.answers || (rec.answers = {}))[id] = value; },
     evaluate
@@ -302,6 +337,12 @@
       items.push({ id: 'misfire', level: m.level, title: m.title, detail: m.detail });
       if (m.flag) flags.push(m.flag);
     } else items.push({ id: 'misfire', level: 'info', title: 'Misfire cause: run the idle check, then the test drive', detail: 'It reads each cylinder\u2019s misfire counter before and after each step.' });
+    // Misfires at cruise: only once there's been a drive
+    if (rec.driveAssessment) {
+      const cv = cruiseVerdict(k.cruise);
+      items.push({ id: 'cruisemis', level: cv.level, title: cv.title, detail: cv.detail });
+      if (cv.flag) flags.push(cv.flag);
+    }
     // Timing chain / cam phasers
     const camEngine = (e.disp === '3.5' && e.turbo !== false) || e.disp === '2.7' || e.disp === '5.0';
     if (camEngine) {
