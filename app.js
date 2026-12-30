@@ -595,25 +595,32 @@
       r.level = f ? f.sev : airbag ? 'quiet' : r.module ? 'listed' : (listed.has(r.code) || r.afterDrive || !r.st.every((x) => x === 'stored') || (st && st.mil)) ? 'listed' : 'quiet';
       r.flag = f; r.airbag = airbag; return r;
     }).sort((x, y) => rank[x.level] - rank[y.level]).forEach((r) => {
+      // One line each (code, status, meaning, rough cost) to keep the page short; tap for who sent it and the flag
       const li = document.createElement('li'); li.className = r.level;
       const top = document.createElement('div'); top.className = 'top';
       const c = document.createElement('span'); c.className = 'code'; c.textContent = r.code;
       const w = document.createElement('span'); w.className = 'st';
-      w.textContent = (r.afterDrive ? 'New after the drive: ' : '') + r.st.map((x) => ST_WORD[x] || x).join(' + ') + (r.engine && st && !st.mil && r.st.includes('stored') ? ', light off' : '');
-      top.append(c, w); li.appendChild(top);
+      w.textContent = (r.afterDrive ? 'New after drive: ' : '') + r.st.map((x) => ST_WORD[x] || x).join(' + ') + (r.engine && st && !st.mil && r.st.includes('stored') ? ', light off' : '');
       const what1 = document.createElement('span'); what1.className = 'what';
+      what1.textContent = r.engine ? OBD.describeCode(r.code) : (r.module + (/computer$/i.test(r.module) ? '' : ' module') + ': ' + OBD.describeCode(r.base || r.code));
+      top.append(c, w, what1);
       const fx = r.engine ? OBD.fixFor(r.code) : OBD.moduleFix(r.module);
-      what1.textContent = (r.engine ? OBD.describeCode(r.code) : OBD.describeCode(r.base || r.code)) + (r.level !== 'quiet' && fx && fx.range && fx.range[1] > 0 ? ' \u00b7 ' + money(fx.range[0]) + '\u2013' + money(fx.range[1]) : '');
-      li.appendChild(what1);
+      if (r.level !== 'quiet' && fx && fx.range && fx.range[1] > 0) { const m = document.createElement('em'); m.className = 'cost'; m.textContent = money(fx.range[0]) + '\u2013' + money(fx.range[1]); top.appendChild(m); }
+      li.appendChild(top);
       const who = document.createElement('span'); who.className = 'who';
       const from = r.computer ? 'Sent by: ' + (/computer$/i.test(r.computer) ? r.computer.toLowerCase().replace(/^\w/, (x) => x.toUpperCase()) : r.computer + ' module') + '. ' : '';
       who.textContent = from + (r.flag ? (r.flag.sev === 'hard' ? 'Red flag: ' : 'Flag: ') + r.flag.title : r.airbag ? 'Airbag code noted; it doesn\u2019t change the call.' : r.level === 'quiet' ? 'Not lighting the check engine light, so it doesn\u2019t change the call.' : '');
-      li.appendChild(who); ul.appendChild(li);
+      if (who.textContent) li.appendChild(who);
+      li.onclick = () => li.classList.toggle('open');
+      ul.appendChild(li);
     });
+    // Who sent the engine codes, said once when it's the same computer for all of them
+    const engs = rows.filter((r) => r.engine), senders = [...new Set(engs.map((r) => r.computer || ''))];
+    const sentLine = engs.length && senders.length === 1 && senders[0] ? 'Engine codes sent by the ' + senders[0].toLowerCase() + '. Tap a code for more.' : rows.length ? 'Tap a code for more.' : '';
     show(ul, rows.length > 0);
     const unknown = rows.some((r) => r.engine && !r.computer);
-    $('codeWhoNote').textContent = unknown ? 'Which computer sent ' + (rows.filter((r) => r.engine).length > 1 ? 'the engine codes' : 'this code') + ' wasn\u2019t recorded on this read.' : '';
-    show($('codeWhoNote'), unknown);
+    $('codeWhoNote').textContent = unknown ? 'Which computer sent ' + (engs.length > 1 ? 'the engine codes' : 'this code') + ' wasn\u2019t recorded on this read. Tap a code for more.' : sentLine;
+    show($('codeWhoNote'), !!$('codeWhoNote').textContent);
     // Proof: the truck's raw replies and when they came in, kept with this scan
     const box = $('proofBox'), raws = [];
     const NAME = { '0101': 'Check engine light and code count (01 01)', '03': 'Stored codes (03)', '07': 'Pending codes (07)', '0A': 'Permanent codes (0A)' };
