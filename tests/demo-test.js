@@ -588,6 +588,9 @@ async function codesTop(browser, base) {
   await page.waitForTimeout(300);
   ok(await page.$eval('#callCard', (e) => e.firstElementChild.classList.contains('call') && document.getElementById('callWhy').nextElementSibling.id === 'callCodes') && await page.isVisible('#callCodes'),
     'the call banner comes first, the codes right under it (Dec 30: "top should show green/yellow/red, then right underneath are the codes")');
+  ok(await page.evaluate(() => { const li = [...document.querySelectorAll('#codeRows li')].pop(), w = document.querySelector('#callCard .call'); window.scrollTo(0, 0);
+    return li && li.getBoundingClientRect().bottom <= window.innerHeight && w.querySelector('.calltools').getBoundingClientRect().top < w.querySelector('#callWord').getBoundingClientRect().bottom; }),
+    'on a 360 px phone the banner (with its camera and sound buttons on the same line) and all 5 codes fit without scrolling');
   ok(/cam timing/.test(await page.textContent('#callReason')), 'the banner says why in a word: ' + await page.textContent('#callWord') + ': ' + await page.textContent('#callReason'));
   // Nothing runs off the side of the phone (Dec 30: the one-line code rows made the whole page wider than the screen)
   const wide = () => page.evaluate(() => { const w = document.documentElement.clientWidth, out = [];
@@ -638,6 +641,13 @@ async function codesTop(browser, base) {
   ok(/No codes read/.test(await page.textContent('#callCodesNone')) && !(await page.isVisible('#codeRows')), 'no codes: says "No codes read": ' + await page.textContent('#callCodesNone'));
   ok(!/Camshaft/.test(await page.textContent('#flags')), 'and no camshaft flag without a camshaft code');
   ok(/this vehicle doesn\u2019t report it/.test(await page.textContent('#clearLine')), 'a truck that doesn\u2019t report when codes were cleared says so: ' + await page.textContent('#clearLine'));
+  // A turbo code the truck still remembers, before any hard pull: Caution: turbo (not a gray Not yet)
+  await page.evaluate(() => Object.assign(window.OBD.DEMO_TRUCK, { '0A': '4A 01 02 99', '0130': '41 30 06', '0131': '41 31 00 BF' }));
+  await page.click('#rescanBtn');
+  await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
+  await page.waitForTimeout(300);
+  ok((await page.textContent('#callWord')) === 'Caution' && /turbo/.test(await page.textContent('#callReason')) && /P0299/.test(await page.textContent('#callWhy')) && /hard pull/.test(await page.textContent('#callWhy')),
+    'remembered P0299 before the hard pull: Caution: turbo, and what\u2019s missing under it: ' + await page.textContent('#callWhy'));
   // Cleared, but the permanent list still has it
   await page.evaluate(() => Object.assign(window.OBD.DEMO_TRUCK, { '0A': '4A 01 00 16', '0130': '41 30 02', '0131': '41 31 00 05' }));
   await page.click('#rescanBtn');
