@@ -82,6 +82,8 @@
   // with what it means, stored/pending/permanent, which computer sent it, and one tap for the raw reply and read time.
   // Background codes (light off) still show there, marked as not changing the call, so a red flag is never unproven.
   codesOnTop: true,
+  // Drive result in plain words, only problems listed, "Shifts" and "No new codes" ticked; length and time stored, not shown
+  quietDrive: true,
   // Auction checks (modes/auction-checks.js): misfire cause, 6- or 10-speed, timing chain, 10-speed shifts.
   // Engines where a suspected dead cylinder is Walk away (Jonathan: "I'll never buy a 5.0 with a known or
   // suspected bad cylinder"). On other engines it's Caution with a compression test.

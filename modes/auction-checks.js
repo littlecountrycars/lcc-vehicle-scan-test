@@ -27,6 +27,8 @@
     let turbo = /yes/i.test(d.turbo || '') ? true : /no/i.test(d.turbo || '') ? false : null;
     if (turbo == null && f150 && disp === '3.5') turbo = vin[7] === 'G' ? true : vin[7] === '8' ? false : null;
     if (disp === '2.7' && f150) turbo = true;
+    // 2011-14 F-150: the 3.5 was only sold as the EcoBoost (the plain V6 was the 3.7), so a 3.5 is a turbo
+    if (turbo == null && f150 && disp === '3.5' && year >= 2011 && year <= 2014) turbo = true;
     const manual = /manual|standard/i.test(d.trans || '');
     return { year, disp, cyl, f150, raptor, turbo, manual, name: [disp ? disp + 'L' : '', turbo ? 'EcoBoost' : '', cyl ? 'V' + cyl : ''].filter(Boolean).join(' ') };
   }
@@ -257,6 +259,7 @@
     },
     // Gear count for judging shift flares (a 10-speed gets more room); null when unknown, never a guess
     gears(rec) { const t = transInfo(rec); return t.gears; },
+    turbo(rec) { return engineOf(rec).turbo === true; },
     answer(rec, id, value) { (rec.answers || (rec.answers = {}))[id] = value; },
     evaluate
   };
@@ -267,7 +270,9 @@
     let gears = rule.gears, src = rule.why;
     if (!gears && dr && dr.verdict) { gears = dr.verdict; src = 'from the test drive: ' + dr.why; }
     if (!gears && decoded) { gears = decoded; src = 'from the VIN lookup'; }
-    const conflict = !!(dr && dr.verdict && rule.gears && dr.verdict !== rule.gears);
+    // A year where every F-150 has the same transmission: the drive's gear-step guess can't overrule it (Dec 30: a 2012,
+    // only ever a 6-speed, showed an orange "Transmission: 6-speed" because the guess disagreed)
+    const conflict = !!(dr && dr.verdict && rule.gears && dr.verdict !== rule.gears && rule.ambiguous);
     return { gears, src, rule, drive: dr, conflict, show: rule.ambiguous || conflict, e };
   }
 
