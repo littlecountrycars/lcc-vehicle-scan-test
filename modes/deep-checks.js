@@ -236,33 +236,49 @@
     return { level: 'watch', title: 'Injector on cylinder ' + v.c + ' likely (idle only)', detail: all + '. Misfires at idle and smooths out under load, fuel trims normal: most likely a sticking or dirty injector on that cylinder. Swap the coil first anyway; it\u2019s the cheap check.', recon: 'injector' };
   }
 
-  /* ---------- Misfires at cruise (Jonathan, Dec 30) ----------
-     The coil-pack misfire he knows by feel: a rumble at 45-60 mph on cruise or climbing a hill before the downshift,
-     RPM low and load high. Idle and a hard pull can miss it. The app reads each cylinder's misfire counter (Mode 06,
-     this trip's count) at the start and end of each steady 45-62 mph stretch and keeps the change per cylinder.
-     Noise limits below are ESTIMATES until real trucks confirm them: a healthy engine counts about zero at steady
-     cruise, so a cylinder counts as misfiring at cruise when it gains 4 or more over the stretches, or gains in two
-     separate stretches, and is at least 3x (+2) the median of the other cylinders. Speed and RPM come about 3-5 times a
-     second, far too slow to see a single misfire in the RPM, so only the counters can tell. */
+  /* ---------- Misfires while driving (Jonathan, Dec 30) ----------
+     The coil-pack misfire he knows by feel: a rumble at 45-60 mph on cruise or climbing a hill before the downshift.
+     The app reads each cylinder's misfire counter (Mode 06, this trip's count) every 15 s while the truck moves, for
+     the whole drive, and keeps the change per cylinder with the speed and RPM of that stretch. Speed and RPM come only
+     3-5 times a second, far too slow to see a single misfire, so only the counters can tell.
+     Limits below are ESTIMATES until real trucks confirm them: a healthy engine counts about zero, so a cylinder counts
+     as misfiring when it gains 4 or more, or 3 or more across two separate readings, and at least 3x (+2) the median of
+     the other cylinders. "No misfires" needs about a minute of watched driving; less says it couldn't tell. */
+  const MIN_SECS = 60;
+  const UPDATES = 'How quickly a truck updates these counts isn\u2019t known yet, so a short drive can miss one.';
+  const at = (w) => {
+    const mph = w.mphMin != null && w.mphMax - w.mphMin > 10 ? w.mphMin + '\u2013' + w.mphMax : w.mph;
+    return (mph != null ? mph + ' mph' : '') + (w.rpm != null ? ', ' + Number(w.rpm).toLocaleString('en-US') + ' RPM' : '') + (w.steady ? ' steady' : '');
+  };
   function cruiseVerdict(wins) {
     wins = (wins || []).filter((w) => w && w.d);
-    if (!wins.length) return { level: 'info', checked: false, title: 'Cruise misfires not checked', detail: 'Needs a steady 45\u201360 mph stretch for about 25 seconds (cruise, or a gentle hill), where a weak coil or plug shows.' };
-    const per = new Map();
-    for (const w of wins) for (const x of w.d) { if (x.n == null) continue; const p = per.get(x.cyl) || { cyl: x.cyl, n: 0, hits: 0 }; p.n += x.n; if (x.n > 0) p.hits++; per.set(x.cyl, p); }
-    const list = [...per.values()];
-    if (!list.length) return { level: 'info', checked: false, title: 'Cruise misfires not checked', detail: 'This truck didn\u2019t share per-cylinder misfire counts during the drive.' };
     const secs = Math.round(wins.reduce((t, w) => t + (w.secs || 0), 0));
-    const bad = list.filter((p) => { const others = list.filter((o) => o !== p).map((o) => o.n).sort((a, b) => a - b), mid = others.length ? others[Math.floor(others.length / 2)] : 0;
-      return (p.n >= 4 || p.hits >= 2) && p.n >= 3 * mid + 2; }).sort((a, b) => b.n - a.n);
-    const line = (p) => 'cyl ' + p.cyl + ': ' + p.n + ' in ' + p.hits + ' of ' + wins.length + ' stretch' + (wins.length > 1 ? 'es' : '');
-    if (!bad.length) {
-      const any = list.reduce((t, p) => t + p.n, 0);
-      return { level: 'good', checked: true, title: 'No misfires at cruise', detail: secs + ' s at a steady 45\u201362 mph' + (any ? ', ' + any + ' misfires spread across all cylinders (normal)' : ', none counted') + '. Counts are estimates until real trucks confirm the limits.' };
+    const notYet = (why) => ({ level: 'info', checked: false, title: 'Misfires while driving: not enough to tell', detail: why });
+    if (!wins.length) return notYet('Needs about a minute of driving with the scanner reading each cylinder\u2019s misfire count. ' + UPDATES);
+    const per = new Map();
+    for (const w of wins) for (const x of w.d) {
+      if (x.n == null) continue;
+      const p = per.get(x.cyl) || { cyl: x.cyl, n: 0, hits: 0, ev: [] }; p.n += x.n;
+      if (x.n > 0) { p.hits++; p.ev.push({ n: x.n, w }); }
+      per.set(x.cyl, p);
     }
-    if (bad.length >= 3) return { level: 'watch', checked: true, title: 'Misfires on several cylinders at cruise', detail: bad.map(line).join('; ') + '. Points to worn plugs or weak coils across the engine. Limits are estimates.',
-      flag: { sev: 'soft', title: 'Misfires at cruise on cylinders ' + bad.map((p) => p.cyl).join(', '), detail: bad.map(line).join('; ') } };
-    return { level: 'watch', checked: true, title: 'Misfire on cylinder ' + bad.map((p) => p.cyl).join(' and ') + ' at cruise: likely coil or plug', detail: bad.map(line).join('; ') + ' at a steady 45\u201362 mph (' + secs + ' s), other cylinders near zero. Under load at low RPM is where a weak coil or worn plug shows. Limits are estimates until real trucks confirm them.',
-      flag: { sev: 'soft', title: 'Misfire at cruise, cylinder ' + bad.map((p) => p.cyl).join(' and ') + ': likely coil or plug', detail: bad.map(line).join('; ') } };
+    const list = [...per.values()];
+    if (!list.length) return notYet('This truck didn\u2019t share per-cylinder misfire counts during the drive.');
+    const bad = list.filter((p) => { const others = list.filter((o) => o !== p).map((o) => o.n).sort((a, b) => a - b), mid = others.length ? others[Math.floor(others.length / 2)] : 0;
+      return (p.n >= 4 || (p.hits >= 2 && p.n >= 3)) && p.n >= 3 * mid + 2; }).sort((a, b) => b.n - a.n);
+    // Each time it counted: how many, and the speed and RPM of that stretch (first 3, then "+N more")
+    const line = (p) => 'cyl ' + p.cyl + ': ' + p.n + ' misfire' + (p.n === 1 ? '' : 's') + ', ' + p.hits + (p.hits === 1 ? ' time' : ' times') + ' (' +
+      p.ev.slice(0, 3).map((e) => '+' + e.n + ' at ' + at(e.w)).join('; ') + (p.ev.length > 3 ? '; +' + (p.ev.length - 3) + ' more' : '') + ')';
+    const cyls = bad.map((p) => p.cyl).join(' and ');
+    if (!bad.length) {
+      if (secs < MIN_SECS) return notYet('Watched ' + secs + ' s of driving; it takes about a minute to say none. ' + UPDATES);
+      const any = list.reduce((t, p) => t + p.n, 0);
+      return { level: 'good', checked: true, title: 'No misfires while driving', detail: secs + ' s of driving watched' + (any ? ', ' + any + ' misfire' + (any === 1 ? '' : 's') + ' spread across the cylinders (normal)' : ', none counted') + '. Limits are estimates until real trucks confirm them.' };
+    }
+    if (bad.length >= 3) return { level: 'watch', checked: true, title: 'Misfires on several cylinders while driving', detail: bad.map(line).join('; ') + '. Points to worn plugs or weak coils across the engine. Limits are estimates.',
+      flag: { sev: 'soft', title: 'Misfires while driving on cylinders ' + bad.map((p) => p.cyl).join(', '), detail: bad.map(line).join('; ') } };
+    return { level: 'watch', checked: true, title: 'Misfire on cylinder ' + cyls + ' while driving: likely coil or plug', detail: bad.map(line).join('; ') + '. Other cylinders near zero. Under load at low RPM is where a weak coil or worn plug shows. Limits are estimates until real trucks confirm them.',
+      flag: { sev: 'soft', title: 'Misfire while driving, cylinder ' + cyls + ': likely coil or plug', detail: bad.map(line).join('; ') } };
   }
 
   /* ---------- hooks the app calls ---------- */
