@@ -535,15 +535,16 @@ async function testCopy(browser, base) {
 // proof"). The case behind it: a camshaft code stored with the check engine light off. The Walk away rule saw it, but
 // the code list only showed codes lighting the light, so the screen said Walk away with no camshaft code in view.
 async function codesTop(browser, base) {
-  console.log('\ncodes at the top: P0016 stored, check engine light off');
-  const ctx = await browser.newContext({ viewport: { width: 412, height: 900 } });
+  console.log('\ncodes at the top: P0016 stored, check engine light off (a 360 px wide phone, module codes like the Dec 30 F-150)');
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 800 } });
   const page = await ctx.newPage();
   const errors = [];
   await page.route('https://api.monday.com/**', (r) => r.abort());
   await page.route(/api\.nhtsa\.gov|fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
   page.on('pageerror', (e) => errors.push(e.message));
   await page.addInitScript(() => {
-    const wait = setInterval(() => { if (!window.OBD) return; clearInterval(wait); Object.assign(window.OBD.DEMO_TRUCK, { '0101': '41 01 01 07 E5 65', '03': '43 01 00 16', '07': '47 00', '0A': '4A 00' }); }, 5);
+    const wait = setInterval(() => { if (!window.OBD) return; clearInterval(wait); Object.assign(window.OBD.DEMO_TRUCK, { '0101': '41 01 01 07 E5 65', '03': '43 01 00 16', '07': '47 00', '0A': '4A 01 02 99',
+      '720:19028F': '59 02 FF C4 62 82 08', '726:19028F': '59 02 FF 90 F1 14 08', '737:19028F': '59 02 FF 80 D5 13 08' }); }, 5);
   });
   await page.goto(base + '?mode=auction');
   await page.waitForSelector('#splash', { state: 'detached', timeout: 6000 });
@@ -551,6 +552,14 @@ async function codesTop(browser, base) {
   await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
   await page.waitForTimeout(300);
   ok(await page.$eval('#callCard', (e) => e.firstElementChild.id === 'callCodes') && await page.isVisible('#callCodes'), 'codes are the first thing in the call card, above the call');
+  // Nothing runs off the side of the phone (Dec 30: the one-line code rows made the whole page wider than the screen)
+  const wide = () => page.evaluate(() => { const w = document.documentElement.clientWidth, out = [];
+    if (document.documentElement.scrollWidth > w) out.push('page ' + document.documentElement.scrollWidth + ' > ' + w);
+    document.querySelectorAll('#callCard *').forEach((e) => { const r = e.getBoundingClientRect(); if (r.width && r.right > w + 1) out.push((e.id || e.className || e.tagName) + ' ends at ' + Math.round(r.right)); });
+    return out.slice(0, 5); });
+  let over = await wide();
+  ok(!over.length, 'nothing wider than a 360 px phone with 5 codes on screen' + (over.length ? ': ' + over.join(', ') : ''));
+  ok(/U0462-82/.test(await page.textContent('#codeRows')) && /P0299/.test(await page.textContent('#codeRows')), 'module codes and a remembered P0299 listed');
   const rows = await page.textContent('#codeRows'), head = await page.textContent('#callCodesHead');
   ok(/P0016/.test(rows) && /Stored, light off/.test(rows), 'P0016 shows as stored, light off: ' + rows.replace(/\s+/g, ' ').slice(0, 160));
   ok(/Sent by: Engine computer/.test(rows), 'and says the engine computer sent it');
@@ -568,12 +577,14 @@ async function codesTop(browser, base) {
   const proof = await page.textContent('#proofBox');
   ok(await page.isVisible('#proofBox') && /Stored codes \(03\)/.test(proof) && /43 01 00 16/.test(proof) && /\d:\d\d:\d\d/.test(proof),
     'one tap shows the truck\u2019s raw reply and the time it came in: ' + proof.replace(/\s+/g, ' ').slice(0, 140));
+  over = await wide();
+  ok(!over.length, 'still fits with the raw replies open' + (over.length ? ': ' + over.join(', ') : ''));
   ok(/sender\u2019s address/.test(proof) && /7E8/.test(proof), 'and the read with the sender\u2019s address (7E8, the engine computer)');
   const saved = await page.evaluate(() => { const r = JSON.parse(localStorage.getItem('lccVS.history'))[0]; return r.scan.raw && r.scan.raw.find((x) => x.cmd === '03'); });
   ok(saved && /43 01 00 16/.test(saved.reply), 'the raw reply is saved with this vehicle\u2019s scan');
   ok(/Distance since codes cleared, km \(01 31\)/.test(proof) && /41 31 00 2A/.test(proof), 'proof has the raw "since cleared" replies too');
   // Read again with nothing stored: "No codes read", plainly
-  await page.evaluate(() => Object.assign(window.OBD.DEMO_TRUCK, { '03': '43 00', '07': '47 00', '760:19028F': '59 02 FF', '0130': 'NO DATA', '0131': 'NO DATA' }));
+  await page.evaluate(() => Object.assign(window.OBD.DEMO_TRUCK, { '03': '43 00', '07': '47 00', '0A': '4A 00', '760:19028F': '59 02 FF', '720:19028F': '59 02 FF', '726:19028F': '59 02 FF', '737:19028F': '59 02 FF', '0130': 'NO DATA', '0131': 'NO DATA' }));
   await page.click('#rescanBtn');
   await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
   await page.waitForTimeout(300);

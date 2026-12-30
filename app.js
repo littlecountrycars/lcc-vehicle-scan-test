@@ -616,7 +616,7 @@
     }).sort((x, y) => rank[x.level] - rank[y.level]).forEach((r) => {
       // One line each (code, status, meaning, rough cost) to keep the page short; tap for who sent it and the flag
       const li = document.createElement('li'); li.className = r.level;
-      const top = document.createElement('div'); top.className = 'top';
+      const top = document.createElement('div'); top.className = 'cline';
       const c = document.createElement('span'); c.className = 'code'; c.textContent = r.code;
       const w = document.createElement('span'); w.className = 'st';
       const keptOnly = r.engine && r.st.length === 1 && r.st[0] === 'permanent';
@@ -626,7 +626,7 @@
       top.append(c, w, what1);
       const fx = r.engine ? OBD.fixFor(r.code) : OBD.moduleFix(r.module);
       if (r.level !== 'quiet' && fx && fx.range && fx.range[1] > 0) { const m = document.createElement('em'); m.className = 'cost'; m.textContent = money(fx.range[0]) + '\u2013' + money(fx.range[1]); top.appendChild(m); }
-      li.appendChild(top);
+      li.append(top);   // number and status on one line, the meaning wrapped under it (Dec 30: the one-line row ran off the phone)
       const who = document.createElement('span'); who.className = 'who';
       const from = r.computer ? 'Sent by: ' + (/computer$/i.test(r.computer) ? r.computer.toLowerCase().replace(/^\w/, (x) => x.toUpperCase()) : r.computer + ' module') + '. ' : '';
       who.textContent = from + (r.flag ? (r.flag.sev === 'hard' ? 'Red flag: ' : 'Flag: ') + r.flag.title : r.airbag ? 'Airbag code noted; it doesn\u2019t change the call.' : r.level === 'quiet' ? 'Not lighting the check engine light, so it doesn\u2019t change the call.' : '');
