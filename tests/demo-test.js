@@ -10,6 +10,12 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
+// Auction keeps price, fees, checks questions and Bought/Passed in a closed "Price and notes" section (Dec 30). Most
+// checks below type a price or tap Bought, so every page opens it, except where a check sets window.__keepFold first.
+const openPriceFold = () => document.addEventListener('DOMContentLoaded', () => { if (!window.__keepFold) { const d = document.getElementById('priceFold'); if (d) d.open = true; } });
+const launch = chromium.launch.bind(chromium);
+chromium.launch = async (...a) => { const b = await launch(...a), nc = b.newContext.bind(b);
+  b.newContext = async (...c) => { const ctx = await nc(...c); await ctx.addInitScript(openPriceFold); return ctx; }; return b; };
 
 const ROOT = path.resolve(__dirname, '..');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
@@ -567,6 +573,7 @@ async function codesTop(browser, base) {
   await page.route('https://api.monday.com/**', (r) => r.abort());
   await page.route(/api\.nhtsa\.gov|fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
   page.on('pageerror', (e) => errors.push(e.message));
+  await page.addInitScript(() => { window.__keepFold = true; });
   await page.addInitScript(() => {
     const wait = setInterval(() => { if (!window.OBD) return; clearInterval(wait); Object.assign(window.OBD.DEMO_TRUCK, { '0101': '41 01 01 07 E5 65', '03': '43 01 00 16', '07': '47 00', '0A': '4A 01 02 99',
       '720:19028F': '59 02 FF C4 62 82 08', '726:19028F': '59 02 FF 90 F1 14 08', '737:19028F': '59 02 FF 80 D5 13 08' }); }, 5);
@@ -601,6 +608,8 @@ async function codesTop(browser, base) {
   ok(/^Codes cleared 26 miles ago \(3 warm-ups\)\./.test(clr) && await page.$eval('#clearLine', (e) => e.classList.contains('recent')), 'when codes were cleared shows at the top, in red when recent: ' + clr);
   ok(!/Since codes cleared/.test(await page.textContent('#readings')), 'and isn\u2019t repeated in the readings below');
   ok(!(await page.isVisible('#proofBox')), 'proof starts folded');
+  ok(await page.evaluate(() => !document.getElementById('priceFold').open) && await page.isVisible('#nextTop') && !(await page.isVisible('#salePrice')),
+    'price, fees, checks questions and Bought/Passed start in a closed section; Next vehicle stays in view');
   await page.click('#proofBtn');
   const proof = await page.textContent('#proofBox');
   ok(await page.isVisible('#proofBox') && /Stored codes \(03\)/.test(proof) && /43 01 00 16/.test(proof) && /\d:\d\d:\d\d/.test(proof),
@@ -611,6 +620,13 @@ async function codesTop(browser, base) {
   const saved = await page.evaluate(() => { const r = JSON.parse(localStorage.getItem('lccVS.history'))[0]; return r.scan.raw && r.scan.raw.find((x) => x.cmd === '03'); });
   ok(saved && /43 01 00 16/.test(saved.reply), 'the raw reply is saved with this vehicle\u2019s scan');
   ok(/Distance since codes cleared, km \(01 31\)/.test(proof) && /41 31 00 2A/.test(proof), 'proof has the raw "since cleared" replies too');
+  // Send to Claude from a saved scan: the full saved data as text, without prices
+  await page.evaluate(() => { localStorage.setItem('x', '1'); navigator.share = async (d) => { window.__shared = d.text; }; });
+  await page.click('#hist li .histopen'); await page.waitForTimeout(300);
+  await page.click('#sumClaude'); await page.waitForTimeout(300);
+  const sent = await page.evaluate(() => window.__shared || '');
+  ok(/^Vehicle Scan data for Claude/.test(sent) && /"raw"/.test(sent) && /43 01 00 16/.test(sent) && !/salePrice|"call"|payoff/.test(sent), 'Send to Claude shares the full saved scan (codes, raw replies) and no prices: ' + sent.length + ' characters');
+  await page.evaluate(() => document.getElementById('sumDlg').close());
   // Read again with nothing stored: "No codes read", plainly
   await page.evaluate(() => Object.assign(window.OBD.DEMO_TRUCK, { '03': '43 00', '07': '47 00', '0A': '4A 00', '760:19028F': '59 02 FF', '720:19028F': '59 02 FF', '726:19028F': '59 02 FF', '737:19028F': '59 02 FF', '0130': 'NO DATA', '0131': 'NO DATA' }));
   await page.click('#rescanBtn');
