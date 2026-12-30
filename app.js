@@ -208,6 +208,8 @@
     renderHist();
   }
   function applyMode() {
+    // Price and notes: a closed section at the bottom in Auction only; other modes show it open with no heading
+    { const pf = $('priceFold'); if (pf) { const fold = !!M.quietDrive; pf.classList.toggle('nofold', !fold); if (!fold) pf.open = true; } }
     document.body.dataset.mode = picked() ? M.id : '';
     document.querySelectorAll('[data-modes]').forEach((el) => show(el, el.dataset.modes.split(/\s+/).includes(M.id)));
     document.querySelectorAll('[data-money]').forEach((el) => show(el, el.dataset.money === M.money));
@@ -1740,6 +1742,32 @@
     }
   }
 
+  /* Everything the app saved for one scan, as text to paste into the chat with Claude (Jonathan, Dec 30: he
+     couldn't send last night's 2014 Lariat). Codes, raw replies, misfire counts, idle and drive results, auction
+     checks and answers. Left out: prices, max bid, payoff, what was paid, the estimate, notes, the photo and any key. */
+  function claudeData(rec) {
+    const drop = new Set(['salePrice', 'payoff', 'call', 'listed', 'estimate', 'paid', 'outcome', 'notes', 'photo', 'sent', 'tech', 'equity']);
+    const out = { app: 'Vehicle Scan test', version: (document.querySelector('meta[name=version]') || {}).content || '', saved: new Date().toISOString() };
+    for (const [k, v] of Object.entries(rec)) if (!drop.has(k) && !/price|bid|token|key|cost|fee/i.test(k)) out[k] = v;
+    if (rec.call) out.callWord = rec.call.word;
+    return out;
+  }
+  async function sendToClaude(rec) {
+    const r = rec || current; if (!r) return;
+    const label = (r.decoded && r.decoded.label) || r.vin || 'vehicle';
+    const text = 'Vehicle Scan data for Claude: ' + label + ', ' + new Date(r.at).toLocaleString() + '\n' + JSON.stringify(claudeData(r));
+    const msg = $('sumMsg');
+    try {
+      if (navigator.share) { await navigator.share({ title: 'Vehicle Scan data: ' + label, text }); return; }
+      await navigator.clipboard.writeText(text);
+      if (msg) { msg.textContent = 'Copied. Paste it into your chat with Claude.'; show(msg); }
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      try { await navigator.clipboard.writeText(text); if (msg) { msg.textContent = 'Copied. Paste it into your chat with Claude.'; show(msg); } }
+      catch (e2) { if (msg) { msg.textContent = 'Couldn\u2019t share or copy on this phone.'; show(msg); } }
+    }
+  }
+
   /* ---------- monday.com: Check-In mode only ---------- */
   async function mq(query, variables) {
     if (!settings.token) throw new Error('NO_TOKEN');
@@ -2021,7 +2049,9 @@
       const sent = m.id === 'checkin' ? (rec.sent ? ' \u00b7 sent' : rec.demo ? '' : ' \u00b7 not sent') : outcomeWords(rec) ? ' \u00b7 ' + outcomeWords(rec) : '';
       const grp = rec._group && rec._group.n > 1 ? ' \u00b7 ' + rec._group.n + ' scans' + (() => { const d = sinceLast(rec); return d && (d.added.length || d.gone.length) ? ' (' + [d.added.length ? 'new ' + d.added.join(' ') : '', d.gone.length ? 'gone ' + d.gone.join(' ') : ''].filter(Boolean).join(', ') + ')' : ''; })() : '';
       delete rec._group;
-      left.querySelector('span').textContent = (on ? '' : m.label + ' \u00b7 ') + label + ' \u00b7 ' + new Date(rec.at).toLocaleDateString() + (rec.demo ? ' (demo)' : '') + grp + sent + pend;
+      const d0 = new Date(rec.at), when = d0.toDateString() === today ? d0.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d0.toLocaleDateString() + ' ' + d0.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      if (rec.miles) label += ' \u00b7 ' + fmtMi(rec.miles);
+      left.querySelector('span').textContent = (on ? '' : m.label + ' \u00b7 ') + label + ' \u00b7 ' + when + (rec.demo ? ' (demo)' : '') + grp + sent + pend;
       l.classList.toggle('sel', comparing && pickedForCompare.some((x) => x.id === rec.id));
       left.onclick = () => {
         if (!comparing) return openSummary(rec);
@@ -2033,7 +2063,16 @@
       act.onclick = canSend ? () => send(rec, { fromHistory: true }) : () => openSummary(rec);
       if (ul.children[idx] !== l) ul.insertBefore(l, ul.children[idx] || null);   // move only when the order changed
     });
-    for (const [id, li] of old) if (!keep.has(id)) li.remove();
+    for (const [id, li] of old) if (!keep.has(id) && !li.classList.contains('olderrow')) li.remove();
+    // Today only hides older scans that are still kept: one row to show them (Dec 30: "it's only showing my last 5 scans")
+    const hiddenN = lane && $('todayOnly').checked ? store.get(LS.hist, []).filter((r) => r.mode === M.id && new Date(r.at).toDateString() !== today).length : 0;
+    let orow = ul.querySelector('.olderrow');
+    if (hiddenN) {
+      if (!orow) { orow = document.createElement('li'); orow.className = 'olderrow'; const b = document.createElement('button'); b.type = 'button'; b.className = 'btn link'; b.id = 'olderBtn';
+        b.onclick = () => { $('todayOnly').checked = false; renderHist(); }; orow.appendChild(b); }
+      orow.firstChild.textContent = 'Show older scans (' + hiddenN + ')'; ul.appendChild(orow);
+    } else if (orow) orow.remove();
+    show($('histCard'), h.length > 0 || hiddenN > 0);
   }
   /* Summary page for a saved scan: the same report that's shared or sent to monday.com */
   let sumRec = null;
@@ -2155,6 +2194,7 @@
   $('feltYes').onclick = () => felt('yes'); $('feltNo').onclick = () => felt('no');
   $('sumClose').onclick = () => $('sumDlg').close();
   $('sumShare').onclick = () => { if (sumRec) share(sumRec); };
+  $('sumClaude').onclick = () => { if (sumRec) sendToClaude(sumRec); };
   $('sumCust').onclick = () => { if (sumRec) share(sumRec, { customer: true }); };
   $('sumSend').onclick = async () => {
     if (!sumRec) return;

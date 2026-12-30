@@ -114,6 +114,7 @@ ul.findings li.big b { font-family: var(--font-head); font-weight: 400; font-siz
 /* Folded detail (any mode can fold; compact modes start them closed) */
 details.fold > summary { cursor: pointer; list-style: none; font-weight: 700; min-height: 40px; display: flex; align-items: center; gap: 8px; color: var(--fg); }
 details.fold > summary::-webkit-details-marker { display: none; }
+details.nofold > summary { display: none; } details.pricefold { margin-top: 10px; }
 details.fold > summary::before { content: ''; width: 0; height: 0; border-left: 7px solid var(--lcc-orange); border-top: 5px solid transparent; border-bottom: 5px solid transparent; transition: transform .15s; }
 details.fold[open] > summary::before { transform: rotate(90deg); }
 details.fold > summary .n { color: var(--muted); font-weight: 400; }
@@ -418,6 +419,8 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
     <p id="callList" class="feesnote hidden"></p>
     <div id="callBid" class="bidline hidden"><span id="callBidLabel">Max bid</span><span id="callBidAmt" class="kpi"></span></div>
     <p id="callMath" class="muted small hidden" style="margin:4px 0 0"></p>
+    <!-- Auction (Jonathan, Dec 30): price, fees, checks questions and Bought/Passed sit in one closed section at the bottom -->
+    <details id="priceFold" class="fold pricefold"><summary>Price and notes</summary>
     <div id="callPrice"></div>
     <p id="callFees" class="feesnote hidden"><span>Buyer fee and transport are $0 in Settings, so the max bid comes out high by whatever they cost.</span> <button id="feesBtn" type="button" class="why">Set them</button></p>
     <div id="checksBox" class="hidden" style="margin-top:12px">
@@ -431,10 +434,9 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
       <button id="handoffBtn" type="button" class="btn block hidden" style="margin-top:8px">Send this scan to Check-In</button>
     </div>
     <p id="callEquity" class="muted small hidden" style="margin:6px 0 0"></p>
-    <div class="row" style="margin-top:12px">
-      <button id="scoutCallBtn" class="btn primary" style="flex:1">Sale price from SCOUT</button>
-      <button id="nextTop" class="btn" style="flex:1">Next vehicle</button>
-    </div>
+      <button id="scoutCallBtn" class="btn primary block" style="margin-top:12px">Sale price from SCOUT</button>
+    </details>
+    <button id="nextTop" class="btn block" style="margin-top:12px">Next vehicle</button>
     <p id="scoutHint" class="muted small hidden" style="margin:8px 0 0">VIN copied. In SCOUT, paste it into Check a truck, then come back here and type SCOUT's <b>expected sale price</b>. This app takes off this vehicle's recon and your profit.</p>
   </section>
 
@@ -594,6 +596,7 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
     <div id="sumMsg" class="notice hidden" role="status"></div>
     <div class="row">
       <button id="sumShare" type="button" class="btn primary" style="flex:1">Share</button>
+      <button id="sumClaude" type="button" class="btn" style="flex:1">Send to Claude</button>
       <button id="sumSend" type="button" class="btn" style="flex:1">Send to monday.com</button>
       <a id="sumMonday" class="btn hidden" target="_blank" rel="noopener" style="flex:1; text-decoration:none; display:inline-flex; align-items:center; justify-content:center">Open in monday.com</a>
     </div>
