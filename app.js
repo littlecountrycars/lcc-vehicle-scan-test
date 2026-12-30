@@ -581,7 +581,7 @@
     const kept = (s.permanent || []).filter((c) => !(s.stored || []).includes(c) && !(s.pending || []).includes(c));
     let text = parts.length ? 'Codes cleared ' + parts[0] + ' ago' + (parts.length > 1 ? ' (' + parts.slice(1).join(', ') + ')' : '') + '.' : 'When codes were last cleared: this vehicle doesn\u2019t report it.';
     if (mi != null && mi >= 40700) text = 'Codes last cleared over 40,000 miles ago (the most the truck counts).';
-    if (notDone.length) text += ' Self-tests not finished since then: ' + notDone.join(', ') + '.';
+    if (notDone.length) text += ' Self-tests not done since: ' + notDone.join(', ') + '.';
     if (kept.length) text += ' Cleared, but the vehicle still remembers: ' + kept.join(', ') + '.';
     return { text, recent, kept, notDone };
   }
@@ -636,10 +636,10 @@
     });
     // Who sent the engine codes, said once when it's the same computer for all of them
     const engs = rows.filter((r) => r.engine), senders = [...new Set(engs.map((r) => r.computer || ''))];
-    const sentLine = engs.length && senders.length === 1 && senders[0] ? 'Engine codes sent by the ' + senders[0].toLowerCase() + '. Tap a code for more.' : rows.length ? 'Tap a code for more.' : '';
+    const sentLine = engs.length && senders.length === 1 && senders[0] ? 'Sent by the ' + senders[0].toLowerCase() + '.' : '';
     show(ul, rows.length > 0);
     const unknown = rows.some((r) => r.engine && !r.computer);
-    $('codeWhoNote').textContent = unknown ? 'Which computer sent ' + (engs.length > 1 ? 'the engine codes' : 'this code') + ' wasn\u2019t recorded on this read. Tap a code for more.' : sentLine;
+    $('codeWhoNote').textContent = unknown ? 'Which computer sent ' + (engs.length > 1 ? 'the engine codes' : 'this code') + ' wasn\u2019t recorded.' : sentLine;
     show($('codeWhoNote'), !!$('codeWhoNote').textContent);
     // Proof: the truck's raw replies and when they came in, kept with this scan
     const box = $('proofBox'), raws = [];
