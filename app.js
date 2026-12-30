@@ -819,8 +819,12 @@
         blind = 0;
         if (v.mph != null && v.mph < (M.hardFromMph || 8)) lowT = Date.now();
         if (!rec.idleAssessment && !rec.driveAssessment && !(v.mph >= 5)) stage(v.rpm > 400 ? 'Running idle test' : 'Start the truck', v.rpm > 400 ? 'wait' : 'act', v.rpm > 400 ? '' : 'The idle check starts by itself once it\u2019s running in park.');
-        if (v.mph != null && v.mph >= 5 && !(rec.driveAssessment && rec.hardRuns > 0)) { startDrive({ auto: true, lowAt: lowT }); still = 0; continue; }
-        if (v.rpm > 400 && (v.mph == null || v.mph < 1) && !rec.idleAssessment && !rec.driveAssessment) { if (++still >= 3) { still = 0; runIdle(idleSecs()); } }
+        // After End test drive by hand, no drive starts by itself on this truck (Jonathan, Dec 30: "when I press that
+        // button, I should be overriding that restart"); Record another test drive (or Resume) is the way back in
+        if (v.mph != null && v.mph >= 5 && !rec.handEnded && !(rec.driveAssessment && rec.hardRuns > 0)) { startDrive({ auto: true, lowAt: lowT }); still = 0; continue; }
+        // Idle test not done yet: it runs at any stop with the engine idling (0 mph, under 1,200 RPM; Jonathan, Dec 30),
+        // before the drive, or after it at the end of the lane or back in the spot
+        if (v.rpm > 400 && v.rpm < 1200 && (v.mph == null || v.mph < 1) && !rec.idleAssessment) { if (++still >= 3) { still = 0; runIdle(idleSecs(), { atStop: !!rec.driveAssessment }); } }
         else still = 0;
       }
     } finally { watching = false; }
@@ -1026,8 +1030,9 @@
     if (busy) return;
     const running = current.scan && current.scan.engineRunning;
     if (current.driveAssessment) { const c = isBid() ? theCall(current) : null;
-      if (c && c.held) stage('Done: not tested under load', 'wait', 'No hard pull from a stop to ' + M.hardToMph + '+ mph was recorded, so no call yet. Rolling again picks it up.');
-      else stage(c ? 'Done: ' + c.word : 'Done', c && c.level === 'good' ? 'ready' : 'wait', c ? c.why : ''); }
+      const noIdle = M.autoSteps && !current.idleAssessment ? 'Idle not checked: stop and let it idle. ' : '';
+      if (c && c.held) stage('Done: not tested under load', 'wait', noIdle + 'No hard pull from a stop to ' + M.hardToMph + '+ mph was recorded, so no call yet.' + (current.handEnded ? '' : ' Rolling again picks it up.'));
+      else stage(c ? 'Done: ' + c.word : 'Done', c && c.level === 'good' ? 'ready' : 'wait', noIdle + (c ? c.why : '')); }
     else if (current.idleAssessment) stage('Ready for ' + M.driveName.toLowerCase(), 'ready', M.autoSteps ? 'Just drive: it starts recording when you roll.' : 'Tap Start ' + M.driveName.toLowerCase() + ' before you roll.');
     else if (current.crankAssessment || running) stage(M.autoSteps ? 'In park: idle check starts by itself' : 'Engine running: run the idle check', 'act', 'Foot off the gas, A/C off.');
     else stage(M.autoSteps ? 'Start the truck' : 'Key on, engine off', 'act', M.autoSteps ? 'The idle check starts by itself once it\u2019s running in park.' : 'Tap Start cranking test, then start the truck.');
@@ -1040,7 +1045,7 @@
     const ev = M.checks.evaluate(current), ul = $('checksList'); ul.textContent = '';
     // Compact: what needs a look (or a question) first; the fine ones fold into "More checks"; details on tap
     // Auction: only what needs a look or an answer leads; fine and info-only lines fold away (Jonathan, Dec 30: "What's the point of this displaying?")
-    const tight = !!M.compact, lead = tight ? ev.items.filter((it) => it.ask || /problem|watch/.test(it.level) || (it.big && !(M.quietDrive && /good|info/.test(it.level)))) : ev.items;
+    const tight = !!M.compact, lead = tight ? ev.items.filter((it) => M.quietDrive ? (it.level === 'problem' || (it.level === 'watch' && !it.ask)) : (it.ask || /problem|watch/.test(it.level) || it.big)) : ev.items;
     const rest = tight ? ev.items.filter((it) => !lead.includes(it)) : [];
     let restUl = null;
     if (rest.length) {
@@ -1239,6 +1244,7 @@
   async function startDrive(opts) {
     if (!elm || busy || !current) return;
     const rec = current, auto = !!(opts && opts.auto);
+    if (!auto) rec.handEnded = false;   // Record another test drive: auto start comes back for this truck
     // Rolling again after the drive settled: carry on the same drive (Auction: the whole outing is one drive)
     const prev = auto && M.autoSteps && lastDrive && lastDrive.id === rec.id && lastDrive.r ? lastDrive.r : null, prevS = prev ? prev.samples : [];
     let peak = prevS.reduce((x, s) => Math.max(x, s.mph || 0), 0), stopAt = 0, offAt = 0;   // auto end: over 15 mph, then stopped (6 s, or Auction's driveSettleSecs), or the engine off
@@ -1284,7 +1290,7 @@
           // Idle test not done yet and it's sitting at a stop, engine idling: pause the drive and run it (Dec 30: "Should
           // it recognize I'm idle and run the idle test?"). The drive keeps what it has and carries on when it rolls.
           if (smp.coolantF != null) coolF = smp.coolantF;
-          if (M.holdCall && !rec.idleAssessment && smp.mph < 1 && smp.rpm > 400 && smp.rpm < (coolF != null && coolF < 160 ? 1300 : 1000)) { idleAt = idleAt || smp.t; if (smp.t - idleAt > 4000 && driveAbort && !enough) { idleNext = true; driveAbort.abort(); } } else idleAt = 0;
+          if (M.holdCall && !rec.idleAssessment && smp.mph < 1 && smp.rpm > 400 && smp.rpm < (coolF != null && coolF < 160 ? 1400 : 1200)) { idleAt = idleAt || smp.t; if (smp.t - idleAt > 4000 && driveAbort && !enough) { idleNext = true; driveAbort.abort(); } } else idleAt = 0;
         }
         if (M.holdCall && smp.mph != null) {
           if (smp.mph < M.hardFromMph) { lowAt = smp.t; armed = true; }
@@ -1326,7 +1332,7 @@
       err($('scanErr'), !transport ? 'The scanner dropped during the ' + M.driveName.toLowerCase() + '. What it recorded is kept.' : M.driveName + ' stopped: ' + ((e && e.message) || 'unknown error'));
     } finally {
       if (wake) try { wake.release(); } catch (e) {}
-      busy = false; driving = false; if (endedByHand) { resumeUntil = Date.now() + 20000; setTimeout(() => { if (!busy) stageNow(); }, 20500); }
+      busy = false; driving = false; if (endedByHand) { rec.handEnded = true; resumeUntil = Date.now() + 20000; setTimeout(() => { if (!busy) stageNow(); }, 20500); }
       setPill(); show($('driveLive'), false); show($('driveBtn')); $('driveBtn').textContent = 'Record another ' + M.driveName.toLowerCase(); liveTop(null); if (!idleNext) stageNow();
       if (finished && current === rec) doneSignal(rec);
       if (idleNext && current === rec && elm) { connLog('Stopped and idling mid-drive: running the idle test'); setTimeout(() => runIdle(idleSecs(), { atStop: true }), 0); }
@@ -2184,7 +2190,7 @@
   $('driveEnd').onclick = () => { if (driveAbort) { endedByHand = true; driveAbort.abort(); } };
   $('stageEnd').onclick = (ev) => { ev.stopPropagation();
     if (driving) { if (driveAbort) { endedByHand = true; driveAbort.abort(); } }
-    else if (resumeUntil > Date.now() && current) { resumeUntil = 0; startDrive({ auto: true }); } };
+    else if (resumeUntil > Date.now() && current) { resumeUntil = 0; current.handEnded = false; startDrive({ auto: true }); } };
   $('estAdd').onclick = addLine;
   $('shareBtn').onclick = () => share(current);
   $('custBtn').onclick = () => share(current, { customer: true });

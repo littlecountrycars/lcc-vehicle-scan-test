@@ -416,6 +416,14 @@ async function handsFree(browser, base) {
   const working = st.slice(st.findIndex((t) => /^Running idle test/.test(t)), st.findIndex((t) => /^Done/.test(t))).map((t) => t.split(' | ')[0]);
   ok(working.length && working.every((t) => /^(Running idle test|Ready for test drive|Test drive)$/.test(t)), 'while it works the bar only says "Running idle test" and "Test drive": ' + [...new Set(working)].join(', '));
   ok(said.includes('Test drive done.') && said.some((t) => /^(Bid|Caution|Walk away)\./.test(t)), 'one spoken "Test drive done." and then the call: ' + said.slice(-3).join(' / '));
+  // Record another, then End test drive by hand while still moving: it stays ended (no auto restart), Resume is one tap
+  await page.click('#driveBtn'); await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = Date.now(); });
+  await page.waitForFunction(() => !document.getElementById('stageEnd').classList.contains('hidden') && /End/.test(document.getElementById('stageEnd').textContent), null, { timeout: 15000 }).catch(() => {});
+  await page.waitForTimeout(3000);
+  await page.click('#stageEnd');
+  await page.waitForTimeout(6000);
+  ok(!(await page.isVisible('#driveLive')) && /Resume/.test(await page.textContent('#stageEnd')), 'End test drive while still moving: it stays ended, and Resume is offered for a stray tap');
+  await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = 0; });
   // Rolls back to the lane: the finished drive doesn't start again. Then the scanner is unplugged
   await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = Date.now(); });
   await page.waitForTimeout(6000);
