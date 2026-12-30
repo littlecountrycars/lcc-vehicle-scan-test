@@ -560,6 +560,9 @@ async function codesTop(browser, base) {
   ok((await page.textContent('#callWord')) === 'Walk away' && /P0016/.test(await page.textContent('#callWhy')) && /Camshaft code P0016/.test(await page.textContent('#flags')),
     'Walk away, and the why and the flag name P0016 (the code shown above)');
   ok(/Codes\s*\d+ read/.test(await page.textContent('#vehFacts')), 'vehicle card counts the code too (no more "None lighting the check engine light")');
+  const clr = await page.textContent('#clearLine');
+  ok(/^Codes cleared 26 miles ago \(3 warm-ups\)\./.test(clr) && await page.$eval('#clearLine', (e) => e.classList.contains('recent')), 'when codes were cleared shows at the top, in red when recent: ' + clr);
+  ok(!/Since codes cleared/.test(await page.textContent('#readings')), 'and isn\u2019t repeated in the readings below');
   ok(!(await page.isVisible('#proofBox')), 'proof starts folded');
   await page.click('#proofBtn');
   const proof = await page.textContent('#proofBox');
@@ -568,13 +571,23 @@ async function codesTop(browser, base) {
   ok(/sender\u2019s address/.test(proof) && /7E8/.test(proof), 'and the read with the sender\u2019s address (7E8, the engine computer)');
   const saved = await page.evaluate(() => { const r = JSON.parse(localStorage.getItem('lccVS.history'))[0]; return r.scan.raw && r.scan.raw.find((x) => x.cmd === '03'); });
   ok(saved && /43 01 00 16/.test(saved.reply), 'the raw reply is saved with this vehicle\u2019s scan');
+  ok(/Distance since codes cleared, km \(01 31\)/.test(proof) && /41 31 00 2A/.test(proof), 'proof has the raw "since cleared" replies too');
   // Read again with nothing stored: "No codes read", plainly
-  await page.evaluate(() => Object.assign(window.OBD.DEMO_TRUCK, { '03': '43 00', '07': '47 00', '760:19028F': '59 02 FF' }));
+  await page.evaluate(() => Object.assign(window.OBD.DEMO_TRUCK, { '03': '43 00', '07': '47 00', '760:19028F': '59 02 FF', '0130': 'NO DATA', '0131': 'NO DATA' }));
   await page.click('#rescanBtn');
   await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
   await page.waitForTimeout(300);
   ok(/No codes read/.test(await page.textContent('#callCodesNone')) && !(await page.isVisible('#codeRows')), 'no codes: says "No codes read": ' + await page.textContent('#callCodesNone'));
   ok(!/Camshaft/.test(await page.textContent('#flags')), 'and no camshaft flag without a camshaft code');
+  ok(/this vehicle doesn\u2019t report it/.test(await page.textContent('#clearLine')), 'a truck that doesn\u2019t report when codes were cleared says so: ' + await page.textContent('#clearLine'));
+  // Cleared, but the permanent list still has it
+  await page.evaluate(() => Object.assign(window.OBD.DEMO_TRUCK, { '0A': '4A 01 00 16', '0130': '41 30 02', '0131': '41 31 00 05' }));
+  await page.click('#rescanBtn');
+  await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
+  await page.waitForTimeout(300);
+  const kept = await page.textContent('#codeRows'), cl2 = await page.textContent('#clearLine');
+  ok(/P0016/.test(kept) && /Cleared, but the vehicle still remembers it/.test(kept) && /still remembers: P0016/.test(cl2), 'a cleared code the truck still remembers (permanent) shows as such: ' + cl2);
+  ok(/Codes cleared recently/.test(await page.textContent('#flags')), 'a recent clear counts in the call the way it already did (Codes cleared recently)');
   ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await ctx.close();
 }
