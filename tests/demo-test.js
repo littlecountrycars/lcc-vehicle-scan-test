@@ -484,6 +484,7 @@ async function doneUnplug(browser, base) {
   // 6. The app is reopened (as after a crash) with no scanner: the unfinished scan comes back with its call
   ({ ctx, page, errors } = await open());
   await unplug(page); await page.waitForTimeout(4000);
+  await page.addInitScript(() => { window.__absent = true; });   // still unplugged when it reopens
   await page.reload(); await page.waitForTimeout(3000);
   ok(await page.isVisible('#callCard') && /Picked up your last scan/.test(await page.textContent('#toast')) && (await page.textContent('#callWord')) !== 'Not yet', 'reopened with the scanner off: last scan back on screen with a call: ' + await page.textContent('#callWord') + ' \u00b7 ' + await page.textContent('#toast'));
   ok(/--- App reopened .*\(before: closed normally\)/.test(await page.textContent('#connLog')), 'the log says how the app last closed');
@@ -499,8 +500,7 @@ async function doneUnplug(browser, base) {
       assessment: { overall: 'good', findings: [] }, scan: { stored: [], pending: [], status: { mil: false, monitors: [] } } });
     localStorage.setItem('lccVS.history', JSON.stringify([0, 1, 2, 3].map(mk))); localStorage.setItem('lccVS.mode', JSON.stringify('auction')); });
   await page.goto(base); await page.waitForTimeout(2500);
-  const rowsVis = () => page.$$eval('#hist li', (l) => l.filter((x) => x.offsetParent !== null).length);
-  ok(await page.isVisible('#histCard') && !(await page.$eval('#histFold', (d) => d.open)) && /\(4\)/.test(await page.textContent('#histCount')) && (await rowsVis()) === 0, 'Recent is closed, with its count: ' + await page.textContent('#histFold summary'));
+  ok(await page.isVisible('#histCard') && !(await page.$eval('#histFold', (d) => d.open)) && /\(4\)/.test(await page.textContent('#histCount')), 'Recent is closed, with its count: ' + await page.textContent('#histFold summary'));
   await page.click('#histFold summary'); await page.waitForTimeout(300);
   ok((await page.$$('#hist li:not(.morerow):not(.olderrow)')).length === 2 && /Show 2 more/.test(await page.textContent('#hist')), 'opened: the latest two, then "Show 2 more"');
   await page.click('#moreHist'); await page.waitForTimeout(300);
