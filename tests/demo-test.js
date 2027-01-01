@@ -360,19 +360,10 @@ async function laneTrouble(browser, base) {
   await ctx.close();
 }
 
-// Hands-free Auction on the Veepeak's route (classic Bluetooth serial, faked in the page with the demo truck behind it):
-// opens and connects by itself, engine already off then started, idle by itself, a hard pull, the drive settles,
-// it rolls again, the scanner is unplugged mid-drive, and it reconnects by itself and picks up the same truck
-async function handsFree(browser, base) {
-  console.log('\nAuction hands-free (Bluetooth serial route, demo truck behind it)');
-  const ctx = await browser.newContext({ viewport: { width: 412, height: 900 } });
-  const page = await ctx.newPage();
-  const errors = [];
-  await page.route(/api\.monday\.com|nhtsa\.(dot\.)?gov|fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
-  page.on('pageerror', (e) => errors.push(e.message + ' @ ' + String(e.stack || '').split('\n').slice(1, 3).join(' ')));
-  await page.addInitScript(() => {
+// Fake Web Serial port with the demo truck behind it (kill() = unplugged; __absent = not there to reopen)
+const fakeSerial = () => {
     const mk = () => {
-      const port = { getInfo: () => ({ fake: 'veepeak' }), addEventListener() {}, removeEventListener() {}, async close() {},
+      const port = { get connected() { return !window.__absent; }, getInfo: () => ({ fake: 'veepeak' }), addEventListener() {}, removeEventListener() {}, async close() {},
         async open() {
           if (window.__absent) throw new DOMException('Failed to open serial port.', 'NetworkError');
           Object.assign(window.OBD.DEMO_TRUCK, { '0130': '41 30 FF', '0131': '41 31 27 10' });   // codes not cleared recently on this truck
@@ -396,7 +387,96 @@ async function handsFree(browser, base) {
         .observe(document.getElementById('stageBar'), { subtree: true, childList: true, characterData: true });
     });
     Object.defineProperty(navigator, 'serial', { configurable: true, value: { getPorts: async () => window.__ports, requestPort: async () => window.__ports[0], addEventListener() {} } });
-  });
+  };
+
+// Done with no test drive, and unplugging at several points (Jonathan, Jan 1: scanned a customer's trade, no drive,
+// "I don't have a button to push and say done"; unplugging then crashed the app, as on Dec 28)
+async function doneUnplug(browser, base) {
+  console.log('\nAuction: Done without a test drive, and unplugging at several points');
+  const open = async () => {
+    const ctx = await browser.newContext({ viewport: { width: 412, height: 900 } });
+    const page = await ctx.newPage(), errors = [];
+    await page.route(/api\.monday\.com|nhtsa\.(dot\.)?gov|fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
+    page.on('pageerror', (e) => errors.push(e.message + ' @ ' + String(e.stack || '').split('\n').slice(1, 3).join(' ')));
+    await page.addInitScript(fakeSerial);
+    await page.goto(base + 'tests/blank.html');
+    await page.evaluate(() => { localStorage.setItem('lccVS.mode', JSON.stringify('auction')); localStorage.setItem('lccVS.lastTransport', JSON.stringify('serial')); });
+    await page.goto(base);
+    await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 }).catch(() => {});
+    await page.waitForTimeout(1500);
+    return { ctx, page, errors };
+  };
+  const hist = (page) => page.evaluate(() => { const h = JSON.parse(localStorage.getItem('lccVS.history') || '[]'); return h.map((x) => ({ vin: x.vin, codes: !!(x.scan && x.scan.stored), idle: !!x.idleAssessment, finished: !!x.finished })); });
+  const alive = async (page) => { const t = Date.now(); await page.evaluate(() => document.body.offsetHeight); return Date.now() - t < 1000; };
+  const unplug = (page) => page.evaluate(() => { window.__absent = true; window.__ports[0].kill(); });
+
+  // 1. Scan read, engine off: Done
+  let { ctx, page, errors } = await open();
+  ok(await page.isVisible('#stageDone') && /Done/.test(await page.textContent('#stageDone')), 'a Done button on the bottom bar once the truck is read: ' + await page.textContent('#stageDone'));
+  await page.$eval('#stageDone', (e) => e.click());
+  await page.waitForFunction(() => /^Done/.test(document.querySelector('#stageText').textContent), null, { timeout: 10000 }).catch(() => {});
+  let h = await hist(page);
+  ok(h.length === 1 && h[0].finished && h[0].codes, 'Done saves the scan with its codes, marked finished: ' + JSON.stringify(h));
+  ok(/Scan saved/.test(await page.textContent('#stageSub')) && /unplug/.test(await page.textContent('#connectMsg')) && (await page.textContent('#connPill')) === 'Not connected', 'the scanner link is closed by the app; the bar says it\u2019s saved: ' + await page.textContent('#stageText') + ' \u00b7 ' + await page.textContent('#stageSub'));
+  ok((await page.textContent('#callWord')) !== 'Not yet' && /finished with Done/.test(await page.textContent('#callWhy')), 'a call from what was read, noting no hard pull: ' + await page.textContent('#callWord') + ' \u00b7 ' + await page.textContent('#callWhy'));
+  ok(!(await page.isVisible('#stageDone')), 'no Done button once it\u2019s done');
+  const opens = await page.evaluate(() => window.__opens);
+  await unplug(page); await page.waitForTimeout(6000);
+  ok(await alive(page) && errors.length === 0 && !/dropped/i.test(await page.textContent('#stageText')) && (await page.evaluate(() => window.__opens)) === opens, 'unplugged after Done: no errors, no "Scanner dropped", no reconnect tries' + (errors.length ? ': ' + errors.join(' | ') : ''));
+  // Starting the engine after Done doesn't start an idle test
+  await ctx.close();
+
+  // 2. Unplugged with nothing running, right after the scan
+  ({ ctx, page, errors } = await open());
+  await unplug(page); await page.waitForTimeout(8000);
+  h = await hist(page);
+  ok(await alive(page) && errors.length === 0 && h.length === 1 && h[0].codes, 'unplugged right after the scan: page keeps working, scan saved with its codes' + (errors.length ? ': ' + errors.join(' | ') : ''));
+  ok(/Scanner dropped/.test(await page.textContent('#stageText')) && (await page.evaluate(() => window.__opens)) === 1, 'bar says dropped and saved; the app doesn\u2019t keep opening a scanner the phone says is gone: ' + await page.textContent('#stageSub'));
+  await page.$eval('#stageDone', (e) => e.click()); await page.waitForTimeout(1000);
+  ok((await hist(page))[0].finished && /^Done/.test(await page.textContent('#stageText')), 'Done still works after the drop: saved and finished');
+  await ctx.close();
+
+  // 3. Unplugged in the middle of the idle test
+  ({ ctx, page, errors } = await open());
+  await page.evaluate(() => { window.OBD.DEMO_TRUCK.demoRunning = true; });
+  await page.waitForFunction(() => !document.getElementById('idleLive').classList.contains('hidden'), null, { timeout: 20000 }).catch(() => {});
+  ok(await page.isVisible('#idleLive') && await page.isVisible('#stageDone'), 'idle test running by itself, Done still on the bar');
+  await page.waitForTimeout(3000); await unplug(page); await page.waitForTimeout(6000);
+  h = await hist(page);
+  ok(await alive(page) && errors.length === 0 && h.length === 1 && h[0].codes && !(await page.isVisible('#idleLive')), 'unplugged during the idle: stops, page keeps working, scan saved' + (errors.length ? ': ' + errors.join(' | ') : ''));
+  // Plugged back in: same truck
+  await page.evaluate(() => { window.__absent = false; });
+  await page.waitForFunction(() => /Picked up where you left off/.test(document.querySelector('#toast').textContent), null, { timeout: 90000 }).catch(() => {});
+  ok(/Picked up where you left off/.test(await page.textContent('#toast')) && (await hist(page)).length === 1, 'plugged back in: same truck, one scan');
+  await ctx.close();
+
+  // 4. Done tapped during the idle test: it finishes when the idle ends, idle result kept
+  ({ ctx, page, errors } = await open());
+  await page.evaluate(() => { window.OBD.DEMO_TRUCK.demoRunning = true; });
+  await page.waitForFunction(() => !document.getElementById('idleLive').classList.contains('hidden'), null, { timeout: 20000 }).catch(() => {});
+  await page.$eval('#stageDone', (e) => e.click());
+  ok(/Finishing/.test(await page.textContent('#stageText')), 'Done during the idle: "Finishing", saves when the idle ends');
+  await page.waitForFunction(() => /^Done/.test(document.querySelector('#stageText').textContent), null, { timeout: 60000 }).catch(() => {});
+  h = await hist(page);
+  ok(h[0] && h[0].finished && h[0].idle && errors.length === 0, 'finished after the idle, with the idle result saved: ' + JSON.stringify(h));
+  await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = Date.now(); }); await page.waitForTimeout(5000);
+  ok(!(await page.isVisible('#driveLive')), 'rolling after Done doesn\u2019t start a test drive');
+  ok(await page.evaluate(() => { const r = JSON.parse(localStorage.getItem('lccVS.history'))[0]; return !r.scannerLog; }), 'the saved scan itself doesn\u2019t carry the log (only Send to Claude adds it)');
+  await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = 0; window.OBD.DEMO_TRUCK.demoRunning = false; });
+  await ctx.close();
+}
+
+// Hands-free Auction on the Veepeak's route (classic Bluetooth serial, faked in the page with the demo truck behind it):
+// opens and connects by itself, engine already off then started, idle by itself, a hard pull, the drive settles,
+// it rolls again, the scanner is unplugged mid-drive, and it reconnects by itself and picks up the same truck
+async function handsFree(browser, base) {
+  console.log('\nAuction hands-free (Bluetooth serial route, demo truck behind it)');
+  const ctx = await browser.newContext({ viewport: { width: 412, height: 900 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  await page.route(/api\.monday\.com|nhtsa\.(dot\.)?gov|fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
+  page.on('pageerror', (e) => errors.push(e.message + ' @ ' + String(e.stack || '').split('\n').slice(1, 3).join(' ')));
+  await page.addInitScript(fakeSerial);
   await page.goto(base + 'tests/blank.html');
   await page.evaluate(() => { localStorage.setItem('lccVS.mode', JSON.stringify('auction')); localStorage.setItem('lccVS.lastTransport', JSON.stringify('serial'));
     localStorage.setItem('lccVS.settings', JSON.stringify({ per: { auction: { speak: true } } })); });
@@ -692,7 +772,7 @@ async function codesTop(browser, base) {
     for (const m of (process.env.MODES || 'codes checkin auction trade').split(' ')) await runMode(browser, base, m);
     await buyingRules(browser, base, 'auction');
     await buyingRules(browser, base, 'trade');
-    if (!process.env.MODES || /auction/.test(process.env.MODES)) { await codesTop(browser, base); await auctionList(browser, base); await laneTrouble(browser, base); await handsFree(browser, base); }
+    if (!process.env.MODES || /auction/.test(process.env.MODES)) { await codesTop(browser, base); await auctionList(browser, base); await laneTrouble(browser, base); await handsFree(browser, base); await doneUnplug(browser, base); }
   } catch (e) { console.log('  FAIL ' + e.message); failed++; }
   await browser.close(); server.close();
   console.log(failed ? '\n' + failed + ' check(s) failed' : '\nAll checks passed');
