@@ -1187,6 +1187,7 @@
       after();
     } catch (e) {
       err($('scanErr'), !transport ? 'The scanner dropped during the idle check. Reconnect and run it again.' : 'Idle check stopped: ' + ((e && e.message) || 'unknown error'));
+      show($('idleLive'), false);   // the live RPM would sit frozen on screen
     } finally {
       if (wake) try { wake.release(); } catch (e) {}
       busy = false; setPill(); $('idleBtn').disabled = false; liveTop(null); stageNow();

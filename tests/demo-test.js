@@ -443,7 +443,7 @@ async function doneUnplug(browser, base) {
   ok(await page.isVisible('#idleLive') && await page.isVisible('#stageDone'), 'idle test running by itself, Done still on the bar');
   await page.waitForTimeout(3000); await unplug(page); await page.waitForTimeout(6000);
   h = await hist(page);
-  ok(await alive(page) && errors.length === 0 && h.length === 1 && h[0].codes && !(await page.isVisible('#idleLive')), 'unplugged during the idle: stops, page keeps working, scan saved' + (errors.length ? ': ' + errors.join(' | ') : ''));
+  ok(await alive(page) && errors.length === 0 && h.length === 1 && h[0].codes && !(await page.isVisible('#idleLive')), 'unplugged during the idle: stops, page keeps working, scan saved: ' + JSON.stringify(h) + ' live ' + (await page.isVisible('#idleLive')) + (errors.length ? ': ' + errors.join(' | ') : ''));
   // Plugged back in: same truck
   await page.evaluate(() => { window.__absent = false; });
   await page.waitForFunction(() => /Picked up where you left off/.test(document.querySelector('#toast').textContent), null, { timeout: 90000 }).catch(() => {});
