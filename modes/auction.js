@@ -82,6 +82,8 @@
   // with what it means, stored/pending/permanent, which computer sent it, and one tap for the raw reply and read time.
   // Background codes (light off) still show there, marked as not changing the call, so a red flag is never unproven.
   codesOnTop: true,
+  // Recent scans: a closed dropdown with the latest two (Jan 1)
+  recentFold: true,
   // Drive result in plain words, only problems listed, "Shifts" and "No new codes" ticked; length and time stored, not shown
   quietDrive: true,
   // Auction checks (modes/auction-checks.js): misfire cause, 6- or 10-speed, timing chain, 10-speed shifts.

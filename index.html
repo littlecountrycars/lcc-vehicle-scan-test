@@ -213,6 +213,14 @@ ul.coderows li .who { display: none; color: var(--muted); font-size: 13px; margi
 ul.coderows li.open .who { display: block; } ul.coderows li.open .cline { flex-wrap: wrap; }
 #callCodes, #callCodes * { max-width: 100%; } #callCodes { min-width: 0; overflow-wrap: anywhere; }
 .clearline { margin: 3px 0 0; font-size: 13px; } .clearline.recent { color: var(--problem); font-weight: 700; }
+.histfold > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 8px; }
+.histfold > summary::-webkit-details-marker { display: none; }
+.histfold > summary h2 { margin: 0; display: inline; }
+.histfold > summary::after { content: '\25BE'; margin-left: auto; }
+.histfold[open] > summary::after { content: '\25B4'; }
+.histfold.nofold > summary { pointer-events: none; }
+.histfold.nofold > summary::after { content: none; }
+.histfold[open] > summary { margin-bottom: 8px; }
 .stagebtn.alt { background: var(--lcc-white); border: 2px solid var(--lcc-black); min-height: 48px; font-size: 18px; }
 .stagebtn { display: block; width: 100%; margin-top: 8px; min-height: 56px; border-radius: 12px; border: 0; background: var(--lcc-orange); color: var(--lcc-black); font: 700 20px var(--font-body); cursor: pointer; }
 .codefoot { display: flex; flex-wrap: wrap; min-width: 0; gap: 4px 10px; align-items: baseline; justify-content: space-between; margin-top: 4px; }
@@ -574,8 +582,8 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
     <div id="sendMsg" class="notice hidden" role="status" style="margin-top:12px"></div>
   </section>
 
-  <section id="histCard" class="card hidden">
-    <h2 id="histTitle">Recent scans</h2>
+  <section id="histCard" class="card hidden"><details id="histFold" class="histfold">
+    <summary><h2 id="histTitle">Recent scans</h2> <span id="histCount" class="muted"></span></summary>
     <p id="keepNote" class="muted small" style="margin:0 0 8px"></p>
     <p id="listLine" class="muted small hidden" data-modes="auction" style="margin:0 0 6px"></p>
     <div id="laneBar" class="lanebar hidden" data-modes="auction">
@@ -584,7 +592,7 @@ select.sel { width: 100%; border: 1px solid var(--line); background: var(--bg); 
       <button id="compareBtn" type="button" class="btn">Compare 2</button>
     </div>
     <ul id="hist" class="hist"></ul>
-  </section>
+  </details></section>
 </main>
 <div id="toast" class="toast hidden" role="status"></div>
 <p class="foot">Little Country Cars &middot; Vehicle Scan &middot; Clears codes only when you tap Clear codes and confirm (Read codes and Check-In).</p>
