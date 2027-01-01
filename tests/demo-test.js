@@ -13,7 +13,7 @@ const { chromium } = require('playwright');
 // Auction keeps price, fees, checks questions and Bought/Passed in a closed "Price and notes" section (Dec 30). Most
 // checks below type a price or tap Bought, so every page opens it, except where a check sets window.__keepFold first.
 // Recent in Auction is a closed dropdown with the latest two (Jan 1); checks that count or tap rows open it and show all.
-const openPriceFold = () => { window.__histAll = true; document.addEventListener('DOMContentLoaded', () => { if (!window.__keepFold) { const d = document.getElementById('priceFold'); if (d) d.open = true; const f = document.getElementById('histFold'); if (f) f.open = true; } else window.__histAll = false; }); };
+const openPriceFold = () => { Object.defineProperty(window, '__histAll', { configurable: true, get: () => !window.__keepFold }); document.addEventListener('DOMContentLoaded', () => { if (!window.__keepFold) { const d = document.getElementById('priceFold'); if (d) d.open = true; const f = document.getElementById('histFold'); if (f) f.open = true; } }); };
 const launch = chromium.launch.bind(chromium);
 chromium.launch = async (...a) => { const b = await launch(...a), nc = b.newContext.bind(b);
   b.newContext = async (...c) => { const ctx = await nc(...c); await ctx.addInitScript(openPriceFold); return ctx; }; return b; };

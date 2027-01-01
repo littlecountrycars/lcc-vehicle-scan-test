@@ -2158,7 +2158,9 @@
     // Auction: Recent is a closed dropdown showing the latest two; the rest one tap away (Jonathan, Jan 1: "maybe show 1 or 2,
     // but it should definitely be a drop down")
     const fold = !!M.recentFold, lim = fold && !histAll && !comparing && !window.__histAll ? 2 : 60;
-    $('histFold').classList.toggle('nofold', !fold); if (!fold) $('histFold').open = true;
+    const hf = $('histFold'), wasNo = hf.classList.contains('nofold') || !hf.dataset.set;
+    hf.classList.toggle('nofold', !fold); hf.dataset.set = '1';
+    if (!fold) hf.open = true; else if (wasNo && !window.__histAll) hf.open = false;   // starts closed whenever the dropdown comes on (the demo test keeps it open)
     $('histCount').textContent = fold ? '(' + h.length + ')' : '';
     h.slice(0, lim).forEach((rec, idx) => {
       const m = modeOf(rec);
@@ -2396,7 +2398,7 @@
   // Reopened within 30 minutes of an unfinished scan (the app closed or died mid-appraisal): that scan comes back on
   // screen with its call from what was read; plugging the scanner into the same truck carries on with it
   if (startResume && !startResume.finished && startResume.scan && startResume.scan.at && !current && Date.now() - new Date(startResume.at).getTime() < 30 * 60000) {
-    try { loadRecord(startResume); toast('Picked up your last scan. Plug the scanner in to carry on.'); } catch (e) { connLog('Couldn\u2019t reopen the last scan: ' + ((e && e.message) || e)); } }
+    try { loadRecord(startResume); renderScreen(); toast('Picked up your last scan. Plug the scanner in to carry on.'); } catch (e) { connLog('Couldn\u2019t reopen the last scan: ' + ((e && e.message) || e)); } }
   if (AL) { if (alist && !AL.count(alist)) saveList(null); renderListStatus(); setTimeout(() => checkList(false), 1500); }
   { const linkMode = new URLSearchParams(location.search).get('mode'), next = MODES[linkMode] ? linkMode : store.get(LS.mode, '');
     if (MODES[next] && MODES[next].autoConnect) setTimeout(() => autoConnect(60000), 300); }
