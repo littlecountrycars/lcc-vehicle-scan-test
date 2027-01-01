@@ -2394,6 +2394,7 @@
 
   const sm = supportMsg(); if (sm) err($('connectErr'), sm);
   if (!('bluetooth' in navigator)) show($('bleBtn'), false);
+  { const el = $('connLog'); if (el) el.textContent = clog.join('\n'); }   // the saved log shows at once, before any new line
   purgeOld(); setPill(); applyMode(); takeFromLink(); setTimeout(retryPending, 3000);
   // Reopened within 30 minutes of an unfinished scan (the app closed or died mid-appraisal): that scan comes back on
   // screen with its call from what was read; plugging the scanner into the same truck carries on with it
