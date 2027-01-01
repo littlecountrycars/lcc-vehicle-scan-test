@@ -12,7 +12,8 @@ const path = require('path');
 const { chromium } = require('playwright');
 // Auction keeps price, fees, checks questions and Bought/Passed in a closed "Price and notes" section (Dec 30). Most
 // checks below type a price or tap Bought, so every page opens it, except where a check sets window.__keepFold first.
-const openPriceFold = () => document.addEventListener('DOMContentLoaded', () => { if (!window.__keepFold) { const d = document.getElementById('priceFold'); if (d) d.open = true; } });
+// Recent in Auction is a closed dropdown with the latest two (Jan 1); checks that count or tap rows open it and show all.
+const openPriceFold = () => { window.__histAll = true; document.addEventListener('DOMContentLoaded', () => { if (!window.__keepFold) { const d = document.getElementById('priceFold'); if (d) d.open = true; const f = document.getElementById('histFold'); if (f) f.open = true; } else window.__histAll = false; }); };
 const launch = chromium.launch.bind(chromium);
 chromium.launch = async (...a) => { const b = await launch(...a), nc = b.newContext.bind(b);
   b.newContext = async (...c) => { const ctx = await nc(...c); await ctx.addInitScript(openPriceFold); return ctx; }; return b; };
@@ -463,6 +464,47 @@ async function doneUnplug(browser, base) {
   ok(!(await page.isVisible('#driveLive')), 'rolling after Done doesn\u2019t start a test drive');
   ok(await page.evaluate(() => { const r = JSON.parse(localStorage.getItem('lccVS.history'))[0]; return !r.scannerLog; }), 'the saved scan itself doesn\u2019t carry the log (only Send to Claude adds it)');
   await page.evaluate(() => { window.OBD.DEMO_TRUCK.driveAt = 0; window.OBD.DEMO_TRUCK.demoRunning = false; });
+  await ctx.close();
+
+  // 5. Engine shut off after it ran: the scan finishes by itself and the app closes the link before the unplug
+  ({ ctx, page, errors } = await open());
+  await page.evaluate(() => { window.OBD.DEMO_TRUCK.demoRunning = true; });
+  await page.waitForFunction(() => !document.getElementById('idleResult').classList.contains('hidden'), null, { timeout: 60000 }).catch(() => {});
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => { window.OBD.DEMO_TRUCK.demoRunning = false; window.OBD.DEMO_TRUCK.driveAt = 0; });
+  await page.waitForFunction(() => /^Done/.test(document.querySelector('#stageText').textContent), null, { timeout: 20000 }).catch(() => {});
+  h = await hist(page);
+  ok(h[0] && h[0].finished && h[0].idle && (await page.textContent('#connPill')) === 'Not connected', 'engine off after it ran: scan saved and finished, link closed by the app: ' + await page.textContent('#stageText'));
+  ok((await page.textContent('#callWord')) !== 'Not yet' && /engine turned off/.test(await page.textContent('#callWhy')), 'call from what was read: ' + await page.textContent('#callWord') + ' \u00b7 ' + await page.textContent('#callWhy'));
+  const op5 = await page.evaluate(() => window.__opens);
+  await unplug(page); await page.waitForTimeout(5000);
+  ok(await alive(page) && errors.length === 0 && (await page.evaluate(() => window.__opens)) === op5, 'unplugged after the engine went off: nothing to drop, no errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
+  await ctx.close();
+
+  // 6. The app is reopened (as after a crash) with no scanner: the unfinished scan comes back with its call
+  ({ ctx, page, errors } = await open());
+  await unplug(page); await page.waitForTimeout(4000);
+  await page.reload(); await page.waitForTimeout(3000);
+  ok(await page.isVisible('#resultCard') && /Picked up your last scan/.test(await page.textContent('#toast')) && (await page.textContent('#callWord')) !== 'Not yet', 'reopened with the scanner off: last scan back on screen with a call: ' + await page.textContent('#callWord') + ' \u00b7 ' + await page.textContent('#toast'));
+  ok(/--- App reopened .*\(before: closed normally\)/.test(await page.textContent('#connLog')), 'the log says how the app last closed');
+  ok(await page.evaluate(() => window.OBD.describeCode('P0332')) === 'Knock sensor 2 circuit low (bank 2)' && /Knock sensor/.test(await page.evaluate(() => window.OBD.describeCode('P0327'))), 'P0332 (the Silverado\u2019s) has its real name');
+  await ctx.close();
+
+  // 7. Recent in Auction: a closed dropdown with the count; open shows the latest two and one tap for the rest
+  ctx = await browser.newContext({ viewport: { width: 412, height: 900 } }); page = await ctx.newPage();
+  await page.route(/api\.monday\.com|nhtsa\.(dot\.)?gov|fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
+  await page.addInitScript(() => { window.__keepFold = true; });
+  await page.goto(base + 'tests/blank.html');
+  await page.evaluate(() => { const mk = (i) => ({ id: 'r' + i, mode: 'auction', finished: new Date().toISOString(), at: new Date(Date.now() - (i + 1) * 60e3 * 50).toISOString(), vin: '1FTEW1EG0HKA0000' + i,
+      assessment: { overall: 'good', findings: [] }, scan: { stored: [], pending: [], status: { mil: false, monitors: [] } } });
+    localStorage.setItem('lccVS.history', JSON.stringify([0, 1, 2, 3].map(mk))); localStorage.setItem('lccVS.mode', JSON.stringify('auction')); });
+  await page.goto(base); await page.waitForTimeout(2500);
+  const rowsVis = () => page.$$eval('#hist li', (l) => l.filter((x) => x.offsetParent !== null).length);
+  ok(await page.isVisible('#histCard') && !(await page.$eval('#histFold', (d) => d.open)) && /\(4\)/.test(await page.textContent('#histCount')) && (await rowsVis()) === 0, 'Recent is closed, with its count: ' + await page.textContent('#histFold summary'));
+  await page.click('#histFold summary'); await page.waitForTimeout(300);
+  ok((await page.$$('#hist li:not(.morerow):not(.olderrow)')).length === 2 && /Show 2 more/.test(await page.textContent('#hist')), 'opened: the latest two, then "Show 2 more"');
+  await page.click('#moreHist'); await page.waitForTimeout(300);
+  ok((await page.$$('#hist li:not(.morerow):not(.olderrow)')).length === 4, 'one tap shows the rest; nothing deleted');
   await ctx.close();
 }
 

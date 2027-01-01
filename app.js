@@ -312,13 +312,23 @@
   /* Connection log: every step and every scanner message, so a failed connect can be copied and sent */
   // Kept on the phone (last 400 lines, saved every few seconds) so it survives the app closing or crashing
   const CLOG = P + 'connLog';
-  const clog = (() => { const old = store.get(CLOG, []); return old.length ? [...old.slice(-200), '--- App reopened ' + new Date().toLocaleString() + ' ---'] : []; })();
+  /* Where the app was when it last stopped (Jan 1: the page died on an unplug with nothing in the log). The last
+     command sent is kept on the phone before each send; a normal close (pagehide) marks it. On reopen the log says
+     whether the app closed normally and what it had just sent. */
+  const LASTSEND = P + 'lastSend';
+  const clog = (() => { const old = store.get(CLOG, []), ls = store.get(LASTSEND, null);
+    const note = ls && ls.cmd ? (ls.clean ? 'closed normally' : 'stopped without closing normally; last sent ' + ls.cmd + ' at ' + new Date(ls.t).toLocaleTimeString() + (ls.engineOff ? ', engine off' : '')) : '';
+    try { localStorage.removeItem(LASTSEND); } catch (e) {}
+    return old.length ? [...old.slice(-200), '--- App reopened ' + new Date().toLocaleString() + (note ? ' (before: ' + note + ')' : '') + ' ---'] : []; })();
+  let lastRpm = null;
+  const noteSend = (cmd) => { try { localStorage.setItem(LASTSEND, JSON.stringify({ cmd, t: Date.now(), engineOff: lastRpm === 0 })); } catch (e) {} };
+  window.addEventListener('pagehide', () => { try { const ls = JSON.parse(localStorage.getItem(LASTSEND) || 'null'); if (ls) { ls.clean = true; localStorage.setItem(LASTSEND, JSON.stringify(ls)); } store.set(CLOG, clog.slice(-400)); } catch (e) {} });
   let clogSave = null;
   function connLog(msg) {
     const ts = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
     clog.push(ts + '  ' + msg); if (clog.length > 400) clog.shift();
     const el = $('connLog'); if (el) { el.textContent = clog.join('\n'); el.scrollTop = el.scrollHeight; }
-    if (!clogSave) clogSave = setTimeout(() => { clogSave = null; store.set(CLOG, clog.slice(-400)); }, 3000);
+    if (!clogSave) clogSave = setTimeout(() => { clogSave = null; store.set(CLOG, clog.slice(-400)); }, 800);
   }
   /* The Veepeak is classic Bluetooth: one app at a time. Another scan app with auto-connect on grabs it first. */
   function explain(e) {
@@ -362,7 +372,7 @@
       }
       $('connectMsg').textContent = 'Connecting\u2026';
       await t.open(auto ? 1 : 3);
-      const e2 = new OBD.Elm(t); e2.onLog = connLog;
+      const e2 = new OBD.Elm(t); e2.onLog = connLog; e2.onSend = noteSend;
       if (kind !== 'demo') {
         $('connectMsg').textContent = 'Linked. Checking the Veepeak answers\u2026';
         const id = await e2.hello();
@@ -421,19 +431,19 @@
      from what was read (noting no test drive) and closes the scanner link itself, so unplugging after is safe. Tapped
      while the idle test runs, it finishes as soon as the idle ends. */
   let doneAfterIdle = false;
-  async function finishScan() {
+  async function finishScan(why) {
     const rec = current; if (!rec || !picked()) return;
     if (driving) { if (driveAbort) { endedByHand = true; driveAbort.abort(); } doneAfterIdle = true; return; }
     if (busy) { doneAfterIdle = true; stage('Finishing', 'wait', 'Saves as soon as the idle test ends.'); return; }
     doneAfterIdle = false;
     rec.finished = new Date().toISOString(); rec.handEnded = true; resumeUntil = 0;
-    connLog('Done tapped: scan saved' + (rec.driveAssessment ? '' : ', no test drive'));
-    keepFields(); saveHist();
-    if (isBid()) renderCall();
+    rec.finishedBy = why === 'engine' ? 'engine off' : 'Done';
+    connLog((why === 'engine' ? 'Engine off' : 'Done tapped') + ': scan saved' + (rec.driveAssessment ? '' : ', no test drive'));
+    keepFields(); if (isBid()) renderCall(); saveHist();
     reconnectUntil = 0; clearTimeout(reconnectTimer);
     if (transport) await disconnect();
-    $('connectMsg').textContent = 'Scan saved. You can unplug the scanner.';
-    stageNow(); say('Scan saved.');
+    $('connectMsg').textContent = 'Scan saved. You can unplug the scanner.' + (why === 'engine' ? ' Starting the engine again? Tap Connect scanner to carry on.' : '');
+    stageNow(); say(why === 'engine' ? 'Engine off. Scan saved.' : 'Scan saved.');
   }
   async function disconnect() {
     const t = transport; transport = null; elm = null; setPill();
@@ -449,7 +459,7 @@
     if (!transport) return;
     const t = transport;
     transport = null; elm = null;
-    try { if (current && picked()) { resumeRec = current; keepFields(); saveHist(); } } catch (e) { connLog('Save after drop failed: ' + ((e && e.message) || e)); }   // keep what was read; same truck picks up here
+    try { if (current && picked()) { resumeRec = current; keepFields(); if (isBid()) { const c = theCall(current); current.call = { word: c.word, level: c.level, bid: c.mb ? c.mb.bid : null }; } saveHist(); } } catch (e) { connLog('Save after drop failed: ' + ((e && e.message) || e)); }   // keep what was read; same truck picks up here
     store.set(CLOG, clog.slice(-400));
     setPill();
     if (driveAbort) driveAbort.abort();   // a drive loop with no scanner would spin
@@ -840,7 +850,7 @@
   let watching = false;
   async function watchSteps() {
     if (watching || !M.autoSteps) return; watching = true;
-    let still = 0, blind = 0, lowT = 0; const rec = current;
+    let still = 0, blind = 0, lowT = 0, offT = 0; const rec = current;
     try {
       while (elm && current === rec && picked() && M.autoSteps && !rec.demo && !rec.finished) {
         await new Promise((r) => setTimeout(r, 1000));
@@ -849,6 +859,12 @@
         if (busy || current !== rec) continue;
         if (v.rpm == null && v.mph == null) { if (++blind >= 6 && !autoBlind) { autoBlind = true; connLog('Truck isn\u2019t sharing RPM or speed: showing the start buttons'); stageNow(); } continue; }
         blind = 0;
+        // Engine shut off after it ran (idle or drive done, or it idled): the scan is finished. It saves and the app
+        // closes the scanner link itself, so the unplug that follows doesn't drop a live link (Jan 1: the app died
+        // a few seconds after the engine went off, when he unplugged). Starting it again: reconnect and it picks up.
+        lastRpm = v.rpm == null ? lastRpm : Math.round(v.rpm);
+        if (v.rpm != null && v.rpm > 400) rec.engineRan = true;
+        if (rec.engineRan && v.rpm != null && v.rpm < 200 && !(v.mph >= 1)) { offT = offT || Date.now(); if (Date.now() - offT > 3500) { connLog('Engine off after running: finishing the scan'); finishScan('engine'); break; } } else offT = 0;
         if (v.mph != null && v.mph < (M.hardFromMph || 8)) lowT = Date.now();
         if (!rec.idleAssessment && !rec.driveAssessment && !(v.mph >= 5)) stage(v.rpm > 400 ? 'Running idle test' : 'Start the truck', v.rpm > 400 ? 'wait' : 'act', v.rpm > 400 ? '' : 'The idle check starts by itself once it\u2019s running in park.');
         // After End test drive by hand, no drive starts by itself on this truck (Jonathan, Dec 30: "when I press that
@@ -1599,14 +1615,17 @@
     if (level === 'good' && m.codesInCall && shownCodes(rec)) why += ' The codes ' + (m.codesOnTop ? 'above' : 'below') + ' are priced into recon; none is serious enough to change the call.';
     // Auction: no call until a hard pull under load (Jonathan, Dec 28: misfires and bad shifts show under load, so an
     // early Bid misleads). A serious problem still shows at once.
-    const noDrive = !!(m.holdCall && rec.finished && !(rec.hardRuns > 0));   // Done tapped with no hard pull: call from what was read
-    const held = !!(m.holdCall && level !== 'problem' && !(rec.hardRuns > 0) && !rec.finished);
+    // No call yet only while the scanner is live on this truck; a scan that ended (Done, engine off, scanner dropped
+    // or the app reopened) gives its call from what was read, noting the missing hard pull (Jan 1: Sarah's trade saved as "Not yet")
+    const live = rec === current && !!elm && !rec.finished;
+    const noDrive = !!(m.holdCall && !live && !(rec.hardRuns > 0));
+    const held = !!(m.holdCall && level !== 'problem' && !(rec.hardRuns > 0) && live);
     // Before the hard pull only what's sure shows (hard flags make it Walk away above); anything less waits for load
     // A turbo code on the truck (stored, pending or still remembered after a clear) shows as Caution until the hard
     // pull: the pull is what checks boost (Jonathan, Dec 30: "green/yellow(caution)/red, then right underneath are the codes")
     const turboCodes = (held || noDrive) && m.codesOnTop ? codeRows(rec).filter((r) => causeOf(r.code) === 'Turbo').map((r) => r.code) : [];
     if (turboCodes.length) { level = 'watch'; why = 'Turbo code ' + turboCodes.join(', ') + ' on this truck. ' + (rec.driveAssessment ? 'No hard pull from a stop to ' + m.hardToMph + '+ mph yet, so boost isn\u2019t checked.' : 'Needs a hard pull from a stop to ' + m.hardToMph + '+ mph to check boost.'); }
-    else if (noDrive) why = why + ' No hard pull (finished with Done), so shifts and misfires under load weren\u2019t checked.';
+    else if (noDrive) why = why + ' No hard pull (' + (rec.finished ? (rec.finishedBy === 'engine off' ? 'engine turned off' : 'finished with Done') : 'scanner off') + '), so shifts and misfires under load weren\u2019t checked.';
     else if (held) { level = 'wait'; why = 'Nothing serious yet. ' + (rec.driveAssessment ? 'Driven, but no hard pull from a stop to ' + m.hardToMph + '+ mph was recorded, so no call yet.' : 'Needs a hard pull from a stop to ' + m.hardToMph + '+ mph.'); }
     // A code the truck still remembers after a clear (permanent, no longer stored) keeps it yellow, even after a good
     // hard pull (Jonathan, Dec 30: "if the code is remembered and not fixed/cleared, it should stay yellow so i'm
@@ -2113,6 +2132,7 @@
   }
   const daysWord = (d) => d === 1 ? '1 day' : d + ' days';
   // Start screen: every saved scan, newest first. Inside a mode: that mode's only. Tap one for its summary.
+  let histAll = false;
   function renderHist() {
     const on = picked();
     // One row per truck (VIN): the newest scan, with a count and what changed since the one before
@@ -2135,7 +2155,12 @@
     show($('histCard'), h.length > 0);
     // Rows are updated in place (keyed by scan id), so a tap isn't lost when a field saves and the list refreshes
     const ul = $('hist'), old = new Map([...ul.children].map((li) => [li.dataset.id, li])), keep = new Set();
-    h.slice(0, 60).forEach((rec, idx) => {
+    // Auction: Recent is a closed dropdown showing the latest two; the rest one tap away (Jonathan, Jan 1: "maybe show 1 or 2,
+    // but it should definitely be a drop down")
+    const fold = !!(on && M.recentFold), lim = fold && !histAll && !comparing && !window.__histAll ? 2 : 60;
+    $('histFold').classList.toggle('nofold', !fold); if (!fold) $('histFold').open = true;
+    $('histCount').textContent = fold ? '(' + h.length + ')' : '';
+    h.slice(0, lim).forEach((rec, idx) => {
       const m = modeOf(rec);
       let l = old.get(rec.id);
       if (!l) {
@@ -2168,11 +2193,17 @@
       act.onclick = canSend ? () => send(rec, { fromHistory: true }) : () => openSummary(rec);
       if (ul.children[idx] !== l) ul.insertBefore(l, ul.children[idx] || null);   // move only when the order changed
     });
-    for (const [id, li] of old) if (!keep.has(id) && !li.classList.contains('olderrow')) li.remove();
+    for (const [id, li] of old) if (!keep.has(id) && !li.classList.contains('olderrow') && !li.classList.contains('morerow')) li.remove();
+    let mrow = ul.querySelector('.morerow');
+    if (h.length > lim) {
+      if (!mrow) { mrow = document.createElement('li'); mrow.className = 'morerow'; const b = document.createElement('button'); b.type = 'button'; b.className = 'btn link'; b.id = 'moreHist';
+        b.onclick = () => { histAll = true; renderHist(); }; mrow.appendChild(b); }
+      mrow.firstChild.textContent = 'Show ' + (h.length - lim) + ' more'; ul.appendChild(mrow);
+    } else if (mrow) mrow.remove();
     // Today only hides older scans that are still kept: one row to show them (Dec 30: "it's only showing my last 5 scans")
     const hiddenN = lane && $('todayOnly').checked ? store.get(LS.hist, []).filter((r) => r.mode === M.id && new Date(r.at).toDateString() !== today).length : 0;
     let orow = ul.querySelector('.olderrow');
-    if (hiddenN) {
+    if (hiddenN && h.length <= lim) {
       if (!orow) { orow = document.createElement('li'); orow.className = 'olderrow'; const b = document.createElement('button'); b.type = 'button'; b.className = 'btn link'; b.id = 'olderBtn';
         b.onclick = () => { $('todayOnly').checked = false; renderHist(); }; orow.appendChild(b); }
       orow.firstChild.textContent = 'Show older scans (' + hiddenN + ')'; ul.appendChild(orow);
@@ -2362,6 +2393,10 @@
   const sm = supportMsg(); if (sm) err($('connectErr'), sm);
   if (!('bluetooth' in navigator)) show($('bleBtn'), false);
   purgeOld(); setPill(); applyMode(); takeFromLink(); setTimeout(retryPending, 3000);
+  // Reopened within 30 minutes of an unfinished scan (the app closed or died mid-appraisal): that scan comes back on
+  // screen with its call from what was read; plugging the scanner into the same truck carries on with it
+  if (startResume && !startResume.finished && !current && Date.now() - new Date(startResume.at).getTime() < 30 * 60000) {
+    try { loadRecord(startResume); toast('Picked up your last scan. Plug the scanner in to carry on.'); } catch (e) { connLog('Couldn\u2019t reopen the last scan: ' + ((e && e.message) || e)); } }
   if (AL) { if (alist && !AL.count(alist)) saveList(null); renderListStatus(); setTimeout(() => checkList(false), 1500); }
   { const linkMode = new URLSearchParams(location.search).get('mode'), next = MODES[linkMode] ? linkMode : store.get(LS.mode, '');
     if (MODES[next] && MODES[next].autoConnect) setTimeout(() => autoConnect(60000), 300); }
