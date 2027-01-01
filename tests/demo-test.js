@@ -4,7 +4,7 @@
    Checks: connecting reads the vehicle by itself; each option (Read codes, Check-In, Auction, Trade) shows its
    own steps, idles, drives and shows its result; saved scans open a summary; Auction and Trade never call monday.com;
    mode 04 (clear codes) is sent only from Read codes after Clear codes is confirmed (test copy), never from Auction or Trade; old Check-In/Acquisition data carries over; Auction shows its stage
-   bar and Auction checks (tests/auction-checks-test.js covers the misfire and transmission logic); a camshaft code is
+   bar and Auction checks (tests/deep-checks-test.js covers the misfire and transmission logic); a camshaft code is
    Walk away in Auction only and a SuperCab takes its own line off the max bid. */
 const http = require('http');
 const fs = require('fs');
@@ -126,8 +126,8 @@ async function runMode(browser, base, mode) {
     if (SHOTS) { await page.locator('#idleCard').scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(SHOTS, mode + '-2-idle.png') }); }
     if (mode === 'auction') {
       ok(await page.isVisible('#stageBar') && /Ready for test drive/i.test(await page.textContent('#stageText')), 'big status at the bottom after the idle: ' + await page.textContent('#stageText'));
-      ok(await page.isVisible('#checksBox'), 'Auction checks card shown');
-    } else ok(!(await page.isVisible('#stageBar')) && !(await page.isVisible('#checksBox')), 'Trade: no stage bar, no Auction checks');
+      ok(await page.isVisible('#checksBox') && !(await page.isVisible('#checksCard')) && (await page.textContent('#checksBoxTitle')) === 'Auction checks', 'Auction checks shown in the call card at the top');
+    } else ok(!(await page.isVisible('#stageBar')) && !(await page.isVisible('#checksCard')) && !(await page.isVisible('#checksBox')), 'Trade: no stage bar, no deep checks');
   }
   if (mode !== 'codes') {
   await page.click('#driveBtn');
@@ -155,6 +155,8 @@ async function runMode(browser, base, mode) {
     ok(await page.isVisible('#feltBox'), 'shift blip asks whether it felt like it slipped');
     await page.click('#feltNo');
     ok(/no slip felt/i.test(await page.textContent('#driveFindings')), 'answering No marks it fine: ' + (await page.textContent('#driveVerdict')).trim());
+    ok(await page.isVisible('#checksCard') && (await page.textContent('#checksTitle')) === 'Engine & transmission checks', 'Check-In shows the same deep checks as Auction');
+    ok(/Done/i.test(await page.textContent('#stageText')), 'Check-In status after the drive: ' + await page.textContent('#stageText'));
   }
   ok((await page.textContent('#estTotal')) !== '', 'estimate total ' + await page.textContent('#estTotal'));
   if (mode === 'auction') {
@@ -291,7 +293,7 @@ async function laneTrouble(browser, base) {
   // An Auction scan saved by the version before Dec 27 (no outcome, photo or checks fields)
   await page.goto(base + 'tests/blank.html');
   await page.evaluate(() => {
-    localStorage.setItem('lccVS.history', JSON.stringify([{ id: 'old1', mode: 'auction', at: new Date(Date.now() - 3600e3).toISOString(), vin: '1FTEW1EG0HKA00001', stock: '412', miles: 120000,
+    localStorage.setItem('lccVS.history', JSON.stringify([{ id: 'old1', mode: 'auction', at: new Date(Math.max(Date.now() - 3600e3, new Date().setHours(0, 0, 1, 0))).toISOString(), vin: '1FTEW1EG0HKA00001', stock: '412', miles: 120000,
       assessment: { overall: 'watch', findings: [{ level: 'watch', code: 'P0171', title: 'P0171 \u2014 System too lean (bank 1)', detail: '' }] }, scan: { stored: ['P0171'], pending: [], status: { mil: true, monitors: [{ name: 'Catalyst', complete: true }] } } }]));
     localStorage.setItem('lccVS.mode', JSON.stringify('auction'));
   });
@@ -334,6 +336,7 @@ async function laneTrouble(browser, base) {
   ok((await page.inputValue('#salePrice')) === '' && !(await page.isVisible('#callPhoto')) && !/Passed|Bought/.test(await page.textContent('#outcomeText')),
     'nothing carries over from the first truck (sale price, photo, Passed)');
   ok(!/Scanned before/.test(await page.textContent('#codeLines')), 'a different truck isn\u2019t called a rescan');
+  await page.waitForFunction(() => document.querySelectorAll('#hist li').length >= 3, null, { timeout: 5000 }).catch(() => {});   // the row saves just after the read
   const rows = await page.$$eval('#hist li', (l) => l.map((x) => x.textContent));
   ok(rows.length === 3 && rows.some((r) => /Passed/.test(r)), 'Recents: the old scan and both trucks, first one marked Passed (' + rows.length + ' rows)');
   // Truck 3: the truck doesn't give its VIN
@@ -342,6 +345,7 @@ async function laneTrouble(browser, base) {
   await page.click('#rescanBtn');
   await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 });
   ok(/Couldn.t read the VIN/.test(await page.textContent('#autoNote')), 'no VIN from the truck: asks to note it from the dash');
+  await page.waitForFunction(() => document.querySelectorAll('#hist li').length >= 4, null, { timeout: 5000 }).catch(() => {});
   ok((await page.$$('#hist li')).length === 4, 'a truck with no VIN gets its own row, not merged with another');
 
   // Phone storage fills up: the oldest scans go to make room, and it says so; if even this one won't fit, it says that
@@ -587,7 +591,8 @@ async function handsFree(browser, base) {
   await page.waitForFunction(() => /Picked up where you left off/.test(document.querySelector('#toast').textContent), null, { timeout: 90000 }).catch(() => {});
   ok(/Picked up where you left off/.test(await page.textContent('#toast')), 'plugged back in: reconnected by itself and picked up the same truck');
   ok(await page.isVisible('#idleResult') && (await page.textContent('#callWord')) !== 'Not yet', 'same appraisal back on screen: idle result and the call (' + await page.textContent('#callWord') + ')');
-  ok((await page.$$('#hist li')).length === 1, 'one row in Recents, not a second scan');
+  const rows = await page.$$eval('#hist li', (l) => l.map((x) => x.textContent.replace(/\s+/g, ' ').trim().slice(0, 90)));
+  ok(rows.length === 1, 'one row in Recents, not a second scan' + (rows.length === 1 ? '' : ': ' + JSON.stringify(rows) + ' | log: ' + (await page.textContent('#connLog')).split('\n').slice(-25).join(' / ')));
   // The page is reopened (a new version of the app): the same truck picks up where it was
   await page.reload();
   await page.waitForSelector('#resultCard:not(.hidden)', { timeout: 90000 }).catch(() => {});
@@ -802,7 +807,7 @@ async function codesTop(browser, base) {
 (async () => {
   await new Promise((r) => server.listen(0, r));
   const base = 'http://localhost:' + server.address().port + '/';
-  failed += require('./auction-checks-test.js')();
+  failed += require('./deep-checks-test.js')();
   failed += require('./cel-codes-test.js')();
   failed += require('./vin-basics-test.js')();
   failed += await require('./scanner-drop-test.js')();

@@ -86,7 +86,9 @@
   recentFold: true,
   // Drive result in plain words, only problems listed, "Shifts" and "No new codes" ticked; length and time stored, not shown
   quietDrive: true,
-  // Auction checks (modes/auction-checks.js): misfire cause, 6- or 10-speed, timing chain, 10-speed shifts.
+  // Deep checks (modes/deep-checks.js): misfire cause, 6- or 10-speed, timing chain, 10-speed shifts.
+  deepChecks: true,
+  checksName: 'Auction checks',
   // Engines where a suspected dead cylinder is Walk away (Jonathan: "I'll never buy a 5.0 with a known or
   // suspected bad cylinder"). On other engines it's Caution with a compression test.
   deadCylinderWalkAway: ['5.0'],
