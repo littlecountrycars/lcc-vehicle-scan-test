@@ -485,7 +485,7 @@ async function doneUnplug(browser, base) {
   ({ ctx, page, errors } = await open());
   await unplug(page); await page.waitForTimeout(4000);
   await page.reload(); await page.waitForTimeout(3000);
-  ok(await page.isVisible('#resultCard') && /Picked up your last scan/.test(await page.textContent('#toast')) && (await page.textContent('#callWord')) !== 'Not yet', 'reopened with the scanner off: last scan back on screen with a call: ' + await page.textContent('#callWord') + ' \u00b7 ' + await page.textContent('#toast'));
+  ok(await page.isVisible('#callCard') && /Picked up your last scan/.test(await page.textContent('#toast')) && (await page.textContent('#callWord')) !== 'Not yet', 'reopened with the scanner off: last scan back on screen with a call: ' + await page.textContent('#callWord') + ' \u00b7 ' + await page.textContent('#toast'));
   ok(/--- App reopened .*\(before: closed normally\)/.test(await page.textContent('#connLog')), 'the log says how the app last closed');
   ok(await page.evaluate(() => window.OBD.describeCode('P0332')) === 'Knock sensor 2 circuit low (bank 2)' && /Knock sensor/.test(await page.evaluate(() => window.OBD.describeCode('P0327'))), 'P0332 (the Silverado\u2019s) has its real name');
   await ctx.close();

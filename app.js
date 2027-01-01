@@ -2157,7 +2157,7 @@
     const ul = $('hist'), old = new Map([...ul.children].map((li) => [li.dataset.id, li])), keep = new Set();
     // Auction: Recent is a closed dropdown showing the latest two; the rest one tap away (Jonathan, Jan 1: "maybe show 1 or 2,
     // but it should definitely be a drop down")
-    const fold = !!(on && M.recentFold), lim = fold && !histAll && !comparing && !window.__histAll ? 2 : 60;
+    const fold = !!M.recentFold, lim = fold && !histAll && !comparing && !window.__histAll ? 2 : 60;
     $('histFold').classList.toggle('nofold', !fold); if (!fold) $('histFold').open = true;
     $('histCount').textContent = fold ? '(' + h.length + ')' : '';
     h.slice(0, lim).forEach((rec, idx) => {
