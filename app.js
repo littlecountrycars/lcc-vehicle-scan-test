@@ -343,6 +343,7 @@
     let t;
     try {
       if (transport) await disconnect();
+      if (closing) await closing;   // the last link is fully closed before a new one opens on the same port
       connLog('--- Connect (' + kind + ') \u00b7 ' + navigator.userAgent.replace(/^.*?\(/, '(').slice(0, 140));
       if (kind === 'demo') { t = new OBD.DemoTransport(); OBD.DEMO_TRUCK.demoRunning = false; }
       else if (kind === 'ble') {
@@ -360,7 +361,7 @@
         connLog('Scanner chosen: ' + t.info());
       }
       $('connectMsg').textContent = 'Connecting\u2026';
-      await t.open();
+      await t.open(auto ? 1 : 3);
       const e2 = new OBD.Elm(t); e2.onLog = connLog;
       if (kind !== 'demo') {
         $('connectMsg').textContent = 'Linked. Checking the Veepeak answers\u2026';
@@ -405,28 +406,57 @@
     const tryOnce = async () => {
       clearTimeout(reconnectTimer);
       if (transport || !reconnectUntil || Date.now() > reconnectUntil) { if (!transport && reconnectUntil) $('connectMsg').textContent = 'Couldn\u2019t find the scanner. Plug it in with the key on, then tap Connect scanner.'; reconnectUntil = 0; return; }
-      if (!connecting && document.visibilityState !== 'hidden') { connLog('Looking for the scanner by itself'); await connect('serial', { auto: true }); }
+      // A Bluetooth port the phone says isn't connected (scanner unplugged or out of range) isn't opened: repeated
+      // opens on a device that's gone were a likely part of the Jan 1 crash (not proven). SerialPort.connected is
+      // missing on older Chrome; then it tries as before.
+      let here = true; try { const ps = await navigator.serial.getPorts(); here = ps.some((p) => p.connected !== false); } catch (e) {}
+      if (!connecting && here && document.visibilityState !== 'hidden') { connLog('Looking for the scanner by itself'); await connect('serial', { auto: true }); }
       if (!transport) reconnectTimer = setTimeout(tryOnce, 4000);
     };
     $('connectMsg').textContent = 'Looking for the scanner\u2026';
     tryOnce();
+  }
+  /* Done (Jonathan, Jan 1: scanned a customer's trade, no need to drive it, "I don't have a button to push and say
+     done, so that it like logs it and stops"). Saves the scan, stops the automatic idle and drive, gives the call
+     from what was read (noting no test drive) and closes the scanner link itself, so unplugging after is safe. Tapped
+     while the idle test runs, it finishes as soon as the idle ends. */
+  let doneAfterIdle = false;
+  async function finishScan() {
+    const rec = current; if (!rec || !picked()) return;
+    if (driving) { if (driveAbort) { endedByHand = true; driveAbort.abort(); } doneAfterIdle = true; return; }
+    if (busy) { doneAfterIdle = true; stage('Finishing', 'wait', 'Saves as soon as the idle test ends.'); return; }
+    doneAfterIdle = false;
+    rec.finished = new Date().toISOString(); rec.handEnded = true; resumeUntil = 0;
+    connLog('Done tapped: scan saved' + (rec.driveAssessment ? '' : ', no test drive'));
+    keepFields(); saveHist();
+    if (isBid()) renderCall();
+    reconnectUntil = 0; clearTimeout(reconnectTimer);
+    if (transport) await disconnect();
+    $('connectMsg').textContent = 'Scan saved. You can unplug the scanner.';
+    stageNow(); say('Scan saved.');
   }
   async function disconnect() {
     const t = transport; transport = null; elm = null; setPill();
     if (t) try { await t.close(); } catch (e) {}
     $('connectMsg').textContent = 'Disconnected.';
   }
+  /* Scanner unplugged or gone (Jonathan, Jan 1: unplugged after a trade scan and the app crashed, as on Dec 28).
+     The scan and the log are saved first, before anything touches the dead link, so whatever the phone does with
+     the Bluetooth port next, what was read is already on the phone. The old link is closed in full before any new
+     try, and the first look for the scanner waits a few seconds. */
+  let closing = null;
   function lost() {
     if (!transport) return;
     const t = transport;
-    transport = null; elm = null; setPill();
-    if (driveAbort) driveAbort.abort();   // a drive loop with no scanner would spin
-    try { t.close(); } catch (e) {}
-    if (current && picked()) { resumeRec = current; keepFields(); saveHist(); }   // keep what was read; same truck picks up here
+    transport = null; elm = null;
+    try { if (current && picked()) { resumeRec = current; keepFields(); saveHist(); } } catch (e) { connLog('Save after drop failed: ' + ((e && e.message) || e)); }   // keep what was read; same truck picks up here
     store.set(CLOG, clog.slice(-400));
+    setPill();
+    if (driveAbort) driveAbort.abort();   // a drive loop with no scanner would spin
+    closing = Promise.resolve().then(() => t.close()).catch(() => {}).then(() => { closing = null; });
     $('connectMsg').textContent = 'Lost the scanner. Check it\u2019s still plugged in, then tap Connect.';
     if (M.autoConnect && /^(serial|choose)$/.test(store.get(LS.port, ''))) reconnectUntil = Date.now() + 180000;   // so the bar says it's looking
-    if (M.autoConnect) autoConnect(180000);
+    if (M.autoConnect) setTimeout(() => { if (!transport) autoConnect(180000); }, 3000);
     renderScreen();
     if (picked()) { stage('Scanner dropped', 'act', 'Tap Connect scanner. What was read so far is saved.'); say('Scanner dropped.'); }
     $('connectCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -492,7 +522,7 @@
       // Scanner came back on the truck that was on screen when it dropped: carry on with that appraisal
       const back = resumeRec; resumeRec = null;
       if (back && back.vin && back.vin === current.vin && !back.demo === !current.demo && Date.now() - new Date(back.at).getTime() < 6 * 3600000) {
-        current = null; resumeAfter = back; return true;
+        back.finished = null; current = null; resumeAfter = back; return true;
       }
       if (!current.decoded && !current.demo) current.decoded = vinBasics(current.vin);   // year (and F-150 engine) from the VIN itself, until the lookup answers
       renderVehicle(); renderPick();
@@ -812,9 +842,9 @@
     if (watching || !M.autoSteps) return; watching = true;
     let still = 0, blind = 0, lowT = 0; const rec = current;
     try {
-      while (elm && current === rec && picked() && M.autoSteps && !rec.demo) {
+      while (elm && current === rec && picked() && M.autoSteps && !rec.demo && !rec.finished) {
         await new Promise((r) => setTimeout(r, 1000));
-        if (busy || !elm || current !== rec) { still = 0; continue; }
+        if (busy || !elm || current !== rec || rec.finished) { still = 0; continue; }
         const v = await OBD.liveSpeedRpm(elm);
         if (busy || current !== rec) continue;
         if (v.rpm == null && v.mph == null) { if (++blind >= 6 && !autoBlind) { autoBlind = true; connLog('Truck isn\u2019t sharing RPM or speed: showing the start buttons'); stageNow(); } continue; }
@@ -1012,8 +1042,11 @@
     // except during the drive: then it's the End test drive button, always on screen (Jonathan, Dec 30: "I have to
     // scroll past this to get to the end test drive button"). After ending by hand it offers Resume for 20 seconds.
     const endBtn = M.autoSteps && driving, resumeBtn = M.autoSteps && !busy && resumeUntil > Date.now();
+    // Done: finish and save without (more) driving, whenever a read truck is on screen and nothing's driving
+    const doneBtn = !!(M.autoSteps && current && picked() && current.scan && !current.finished && !driving && !resumeBtn && !doneAfterIdle && !/^Finishing/.test(text));
     const sb = $('stageEnd'); if (sb) { show(sb, !!(endBtn || resumeBtn)); sb.textContent = endBtn ? 'End ' + M.driveName.toLowerCase() : 'Resume ' + M.driveName.toLowerCase(); }
-    const quiet = !!(M.autoSteps && busy && !endBtn && !/^Done|dropped/i.test(text));
+    const db = $('stageDone'); if (db) show(db, doneBtn);
+    const quiet = !!(M.autoSteps && busy && !endBtn && !doneBtn && !/^Done|dropped|Finishing/i.test(text));
     show(el, !quiet); document.body.classList.toggle('has-stage', !quiet);
   }
   let driving = false, resumeUntil = 0, endedByHand = false;
@@ -1029,6 +1062,8 @@
     show($('idleBtn'), !auto || !!(current && current.idleAssessment));
     if (!busy) show($('driveBtn'), !auto || !!(current && current.driveAssessment));
     if (!current || !M.stages || !picked()) { stage(null); return; }
+    if (current.finished && !busy) { const c = isBid() ? theCall(current) : null;
+      stage(c ? 'Done: ' + c.word : 'Done', c && c.level === 'good' ? 'ready' : 'wait', 'Scan saved. You can unplug the scanner.'); return; }
     if (!elm && !busy) { stage('Scanner dropped', 'act', reconnectUntil ? 'Looking for it\u2026 What was read so far is saved.' : 'Tap Connect scanner. What was read so far is saved.'); return; }
     if (busy) return;
     const running = current.scan && current.scan.engineRunning;
@@ -1152,9 +1187,11 @@
       after();
     } catch (e) {
       err($('scanErr'), !transport ? 'The scanner dropped during the idle check. Reconnect and run it again.' : 'Idle check stopped: ' + ((e && e.message) || 'unknown error'));
+      show($('idleLive'), false);   // the live RPM would sit frozen on screen
     } finally {
       if (wake) try { wake.release(); } catch (e) {}
       busy = false; setPill(); $('idleBtn').disabled = false; liveTop(null); stageNow();
+      if (doneAfterIdle) setTimeout(finishScan, 0);
     }
   }
   /* Whatever is running takes the top of the screen by itself (Auction, Jonathan Dec 30: "I'm scrolling down to look
@@ -1388,7 +1425,8 @@
       busy = false; driving = false; if (endedByHand) { rec.handEnded = true; resumeUntil = Date.now() + 20000; setTimeout(() => { if (!busy) stageNow(); }, 20500); }
       setPill(); show($('driveLive'), false); show($('driveBtn')); $('driveBtn').textContent = 'Record another ' + M.driveName.toLowerCase(); liveTop(null); if (!idleNext) stageNow();
       if (finished && current === rec && !rec.doneSaid) { rec.doneSaid = true; doneSignal(rec); }
-      if (idleNext && current === rec && elm) { connLog('Stopped and idling mid-drive: running the idle test'); setTimeout(() => runIdle(idleSecs(), { atStop: true }), 0); }
+      if (doneAfterIdle && current === rec) setTimeout(finishScan, 0);
+      else if (idleNext && current === rec && elm) { connLog('Stopped and idling mid-drive: running the idle test'); setTimeout(() => runIdle(idleSecs(), { atStop: true }), 0); }
     }
   }
   // Peak boost from manifold pressure (PID 0B) over the truck's barometric pressure (PID 33, else 100 kPa). Read
@@ -1561,12 +1599,14 @@
     if (level === 'good' && m.codesInCall && shownCodes(rec)) why += ' The codes ' + (m.codesOnTop ? 'above' : 'below') + ' are priced into recon; none is serious enough to change the call.';
     // Auction: no call until a hard pull under load (Jonathan, Dec 28: misfires and bad shifts show under load, so an
     // early Bid misleads). A serious problem still shows at once.
-    const held = !!(m.holdCall && level !== 'problem' && !(rec.hardRuns > 0));
+    const noDrive = !!(m.holdCall && rec.finished && !(rec.hardRuns > 0));   // Done tapped with no hard pull: call from what was read
+    const held = !!(m.holdCall && level !== 'problem' && !(rec.hardRuns > 0) && !rec.finished);
     // Before the hard pull only what's sure shows (hard flags make it Walk away above); anything less waits for load
     // A turbo code on the truck (stored, pending or still remembered after a clear) shows as Caution until the hard
     // pull: the pull is what checks boost (Jonathan, Dec 30: "green/yellow(caution)/red, then right underneath are the codes")
-    const turboCodes = held && m.codesOnTop ? codeRows(rec).filter((r) => causeOf(r.code) === 'Turbo').map((r) => r.code) : [];
+    const turboCodes = (held || noDrive) && m.codesOnTop ? codeRows(rec).filter((r) => causeOf(r.code) === 'Turbo').map((r) => r.code) : [];
     if (turboCodes.length) { level = 'watch'; why = 'Turbo code ' + turboCodes.join(', ') + ' on this truck. ' + (rec.driveAssessment ? 'No hard pull from a stop to ' + m.hardToMph + '+ mph yet, so boost isn\u2019t checked.' : 'Needs a hard pull from a stop to ' + m.hardToMph + '+ mph to check boost.'); }
+    else if (noDrive) why = why + ' No hard pull (finished with Done), so shifts and misfires under load weren\u2019t checked.';
     else if (held) { level = 'wait'; why = 'Nothing serious yet. ' + (rec.driveAssessment ? 'Driven, but no hard pull from a stop to ' + m.hardToMph + '+ mph was recorded, so no call yet.' : 'Needs a hard pull from a stop to ' + m.hardToMph + '+ mph.'); }
     // A code the truck still remembers after a clear (permanent, no longer stored) keeps it yellow, even after a good
     // hard pull (Jonathan, Dec 30: "if the code is remembered and not fixed/cleared, it should stay yellow so i'm
@@ -1815,6 +1855,7 @@
     const out = { app: 'Vehicle Scan test', version: (document.querySelector('meta[name=version]') || {}).content || '', saved: new Date().toISOString() };
     for (const [k, v] of Object.entries(rec)) if (!drop.has(k) && !/price|bid|token|key|cost|fee/i.test(k)) out[k] = v;
     if (rec.call) out.callWord = rec.call.word;
+    out.scannerLog = clog.slice(-150);   // the connection log, so a drop or crash can be traced
     return out;
   }
   async function sendToClaude(rec) {
@@ -2295,6 +2336,7 @@
   $('stageEnd').onclick = (ev) => { ev.stopPropagation();
     if (driving) { if (driveAbort) { endedByHand = true; driveAbort.abort(); } }
     else if (resumeUntil > Date.now() && current) { resumeUntil = 0; current.handEnded = false; startDrive({ auto: true }); } };
+  $('stageDone').onclick = (ev) => { ev.stopPropagation(); finishScan(); };
   $('estAdd').onclick = addLine;
   $('shareBtn').onclick = () => share(current);
   $('custBtn').onclick = () => share(current, { customer: true });
