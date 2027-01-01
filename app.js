@@ -2395,7 +2395,7 @@
   purgeOld(); setPill(); applyMode(); takeFromLink(); setTimeout(retryPending, 3000);
   // Reopened within 30 minutes of an unfinished scan (the app closed or died mid-appraisal): that scan comes back on
   // screen with its call from what was read; plugging the scanner into the same truck carries on with it
-  if (startResume && !startResume.finished && !current && Date.now() - new Date(startResume.at).getTime() < 30 * 60000) {
+  if (startResume && !startResume.finished && startResume.scan && startResume.scan.at && !current && Date.now() - new Date(startResume.at).getTime() < 30 * 60000) {
     try { loadRecord(startResume); toast('Picked up your last scan. Plug the scanner in to carry on.'); } catch (e) { connLog('Couldn\u2019t reopen the last scan: ' + ((e && e.message) || e)); } }
   if (AL) { if (alist && !AL.count(alist)) saveList(null); renderListStatus(); setTimeout(() => checkList(false), 1500); }
   { const linkMode = new URLSearchParams(location.search).get('mode'), next = MODES[linkMode] ? linkMode : store.get(LS.mode, '');

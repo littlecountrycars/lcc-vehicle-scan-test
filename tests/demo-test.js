@@ -766,7 +766,7 @@ async function codesTop(browser, base) {
   ok(/Distance since codes cleared, km \(01 31\)/.test(proof) && /41 31 00 2A/.test(proof), 'proof has the raw "since cleared" replies too');
   // Send to Claude from a saved scan: the full saved data as text, without prices
   await page.evaluate(() => { localStorage.setItem('x', '1'); navigator.share = async (d) => { window.__shared = d.text; }; });
-  await page.click('#hist li .histopen'); await page.waitForTimeout(300);
+  await page.$eval('#histFold', (d) => { d.open = true; }); await page.click('#hist li .histopen'); await page.waitForTimeout(300);
   await page.click('#sumClaude'); await page.waitForTimeout(300);
   const sent = await page.evaluate(() => window.__shared || '');
   ok(/^Vehicle Scan data for Claude/.test(sent) && /"raw"/.test(sent) && /43 01 00 16/.test(sent) && !/salePrice|"call"|payoff/.test(sent), 'Send to Claude shares the full saved scan (codes, raw replies) and no prices: ' + sent.length + ' characters');
